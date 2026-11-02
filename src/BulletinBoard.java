@@ -13,5 +13,5 @@ public interface BulletinBoard {
     //Zoek tag in cel i
     //Verwijder atomair
     //Niet gevonden: retourneer niks
-    Optional<byte[]> get(int index, byte[] tag);
+    Optional<byte[]> get(int index, byte[] token);
 }
