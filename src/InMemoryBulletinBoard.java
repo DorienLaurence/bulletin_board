@@ -105,6 +105,10 @@ public final class InMemoryBulletinBoard implements BulletinBoard {
         return cells.get(Math.floorMod(index, cells.size()));
     }
 
+    public int getCellCount() {
+        return cells.size();
+    }
+
     @Override
     public String toString() {
         StringBuilder builder = new StringBuilder();
