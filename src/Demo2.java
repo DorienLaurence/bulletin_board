@@ -1,0 +1,25 @@
+import javax.crypto.BadPaddingException;
+import javax.crypto.IllegalBlockSizeException;
+import javax.crypto.NoSuchPaddingException;
+import java.security.InvalidKeyException;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.HexFormat;
+import java.util.Optional;
+
+public class Demo2 {
+
+    public static void main(String[] args) throws NoSuchPaddingException, IllegalBlockSizeException, NoSuchAlgorithmException, BadPaddingException, InvalidKeyException {
+        InMemoryBulletinBoard board = new InMemoryBulletinBoard(10);
+        ChannelState cs= new ChannelState(board.getCellCount());
+        Client lau= new Client(board,cs);
+        Client dorien= new Client(board, cs);
+
+        lau.send("Dag Dorien, gelukkige verjaardag!!!");
+        System.out.println(board.toString());
+        dorien.receive();
+
+
+    }
+
+}

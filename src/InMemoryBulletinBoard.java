@@ -99,9 +99,6 @@ public final class InMemoryBulletinBoard implements BulletinBoard {
     }
 
     private Cell cellAt(int index) {
-        if (index < 0 || index >= cells.size()) {
-            throw new IndexOutOfBoundsException("Index: " + index + ", Size: " + cells.size());
-        }
         return cells.get(Math.floorMod(index, cells.size()));
     }
 

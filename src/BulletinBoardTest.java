@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+
 /** Gedragstests zonder externe testbibliotheken; fouten geven een niet-nul exitcode. */
 public final class BulletinBoardTest {
     private static int passed;
@@ -24,7 +25,7 @@ public final class BulletinBoardTest {
         run("Meerdere berichten in dezelfde cel blijven apart", BulletinBoardTest::sameCell);
         run("Verschillende cellen blijven apart", BulletinBoardTest::differentCells);
         run("De opgeslagen hash is geen vervanging voor het token", BulletinBoardTest::hashIsNotToken);
-//        run("Indices worden correct modulo n afgebeeld", BulletinBoardTest::moduloIndices);
+        run("Indices worden correct modulo n afgebeeld", BulletinBoardTest::moduloIndices);
         run("Een identiek aanwezig paar wordt niet verdubbeld", BulletinBoardTest::duplicatePair);
         run("Dezelfde tag met verschillende waarden overschrijft niets", BulletinBoardTest::sameTag);
         run("Invoerarrays kunnen opslag achteraf niet wijzigen", BulletinBoardTest::defensiveCopies);

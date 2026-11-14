@@ -1,11 +1,13 @@
 import javax.crypto.*;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.InvalidKeyException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.Optional;
 
 import org.bouncycastle.crypto.digests.SHA256Digest;
@@ -19,16 +21,29 @@ public class Client {
     private int index;
     private byte[] token;
 
+    private final int tokenLength= 32;
+    private final int saltLength=32;
+    private final int idxLength=Integer.BYTES;
+
+    public Client(InMemoryBulletinBoard board, ChannelState state) {
+        this.board = board;
+        secretKey= state.key();
+        index= state.index();
+        token= state.token();
+
+    }
+
+
     public void send(String message) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException {
         SecureRandom random = new SecureRandom();
 
         // genereer random volgende index
         int nextIdx = random.nextInt(board.getCellCount());
         // genereer random volgende token
-        byte[] nextToken = new byte[32];
+        byte[] nextToken = new byte[saltLength];
         random.nextBytes(nextToken);
         // genereer een salt voor de volgende key
-        byte[] salt = new byte[32];
+        byte[] salt = new byte[saltLength];
         random.nextBytes(salt);
 
         // encrypteer message, nextIdx en nextToken (en salt voor KDF)
@@ -36,11 +51,15 @@ public class Client {
         cipher.init(Cipher.ENCRYPT_MODE, secretKey);
 
         // origineel bericht, nextIdx en token, salt tot 1 byte array
-        byte[] combined = new byte [message.length() + nextToken.length + Integer.BYTES + salt.length];
-        System.arraycopy(message.getBytes(), 0, combined, 0, message.length());
-        System.arraycopy(nextIdx, 0, combined, message.length(), Integer.BYTES);
-        System.arraycopy(nextToken, 0, combined, message.length() + Integer.BYTES, nextToken.length);
-        System.arraycopy(salt, 0, combined, message.length() + Integer.BYTES + nextToken.length, salt.length);
+        // converteer de message naar bytes + alloceer exacte capaciteit en vul in
+        byte[] messageBytes = message.getBytes(StandardCharsets.UTF_8);
+        byte[] combined = ByteBuffer.allocate(
+                        messageBytes.length + Integer.BYTES + nextToken.length + salt.length)
+                .put(messageBytes)
+                .putInt(nextIdx)
+                .put(nextToken)
+                .put(salt)
+                .array();
 
         byte[] encryptedMsg = cipher.doFinal(combined);
 
@@ -78,11 +97,7 @@ public class Client {
 
         byte[] decryptedCombined = cipher.doFinal(u);
 
-        int nextIdxLength = Integer.BYTES;
-        int nextTokenLength = 32;
-        int saltLength = 32;
-
-        int messageLength = decryptedCombined.length - nextIdxLength - nextTokenLength - saltLength;
+        int messageLength = decryptedCombined.length - idxLength - tokenLength - saltLength;
 
         if (messageLength < 0) throw new IllegalStateException("Decrypted data is te kort");
 
@@ -90,8 +105,8 @@ public class Client {
 
         byte[] decryptedMsg = Arrays.copyOfRange(decryptedCombined, offset, offset += messageLength);
         byte[] decryptedIdx = Arrays.copyOfRange(decryptedCombined, offset, offset += Integer.BYTES);
-        byte[] decryptedToken = Arrays.copyOfRange(decryptedCombined, offset, offset += 32);
-        byte[] decryptedSalt = Arrays.copyOfRange(decryptedCombined, offset, offset += 32);
+        byte[] decryptedToken = Arrays.copyOfRange(decryptedCombined, offset, offset += tokenLength);
+        byte[] decryptedSalt = Arrays.copyOfRange(decryptedCombined, offset, offset += saltLength);
 
         int nextIdx = ByteBuffer.wrap(decryptedIdx).getInt();
         String message = new String(decryptedMsg);
