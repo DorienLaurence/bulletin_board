@@ -1,11 +1,9 @@
 import javax.crypto.*;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.security.InvalidKeyException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
+import java.security.*;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
@@ -13,6 +11,7 @@ import java.util.Optional;
 import org.bouncycastle.crypto.digests.SHA256Digest;
 import org.bouncycastle.crypto.generators.HKDFBytesGenerator;
 import org.bouncycastle.crypto.params.HKDFParameters;
+import org.bouncycastle.jce.spec.ElGamalParameterSpec;
 
 
 public class Client {
@@ -24,6 +23,9 @@ public class Client {
     private final int tokenLength= 32;
     private final int saltLength=32;
     private final int idxLength=Integer.BYTES;
+    private final int ivLength=12;
+    private final int tagLength=128;
+    private static final String ALGORITHM= "AES/GCM/NoPadding";
 
     public Client(InMemoryBulletinBoard board, ChannelState state) {
         this.board = board;
@@ -34,7 +36,7 @@ public class Client {
     }
 
 
-    public void send(String message) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException {
+    public void send(String message) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException {
         SecureRandom random = new SecureRandom();
 
         // genereer random volgende index
@@ -47,8 +49,12 @@ public class Client {
         random.nextBytes(salt);
 
         // encrypteer message, nextIdx en nextToken (en salt voor KDF)
-        Cipher cipher = Cipher.getInstance("AES");
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey);
+
+        byte[] iv = new byte[ivLength];
+        random.nextBytes(iv);
+
+        Cipher cipher = Cipher.getInstance(ALGORITHM);
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey,new GCMParameterSpec(tagLength, iv));
 
         // origineel bericht, nextIdx en token, salt tot 1 byte array
         // converteer de message naar bytes + alloceer exacte capaciteit en vul in
@@ -63,9 +69,15 @@ public class Client {
 
         byte[] encryptedMsg = cipher.doFinal(combined);
 
+        //Na encrypted message nog iv toevoegen
+        byte [] encryptedMsgAndIV = ByteBuffer.allocate(iv.length + encryptedMsg.length)
+                .put(iv)
+                .put(encryptedMsg)
+                .array();
+
         // write encrypted message op index met hash van token naar bulletin board
         MessageDigest md = MessageDigest.getInstance("SHA-256");
-        board.add(index, encryptedMsg, md.digest(token));
+        board.add(index, encryptedMsgAndIV, md.digest(token));
 
         // overschrijf huidige index en token met volgende
         index = nextIdx;
@@ -76,7 +88,7 @@ public class Client {
 
     }
 
-    public void receive() throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException {
+    public void receive() throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException {
         Optional<byte[]> optionalU = board.get(index, token);
 
         if (optionalU.isEmpty()) {
@@ -92,16 +104,20 @@ public class Client {
         // 3: nextToken (32 bytes)
         // 4: salt (32 bytes)
 
-        Cipher cipher = Cipher.getInstance("AES");
-        cipher.init(Cipher.DECRYPT_MODE, secretKey);
+        int offset = 0;
+        byte[] iv= Arrays.copyOfRange(u, offset, offset += ivLength);
+        byte[] encryptedMsg = Arrays.copyOfRange(u, offset, u.length);
 
-        byte[] decryptedCombined = cipher.doFinal(u);
+        Cipher cipher = Cipher.getInstance(ALGORITHM);
+        cipher.init(Cipher.DECRYPT_MODE, secretKey, new GCMParameterSpec(tagLength, iv));
+
+        byte[] decryptedCombined = cipher.doFinal(encryptedMsg);
 
         int messageLength = decryptedCombined.length - idxLength - tokenLength - saltLength;
 
         if (messageLength < 0) throw new IllegalStateException("Decrypted data is te kort");
 
-        int offset = 0;
+        offset = 0;
 
         byte[] decryptedMsg = Arrays.copyOfRange(decryptedCombined, offset, offset += messageLength);
         byte[] decryptedIdx = Arrays.copyOfRange(decryptedCombined, offset, offset += Integer.BYTES);
@@ -111,6 +127,7 @@ public class Client {
         int nextIdx = ByteBuffer.wrap(decryptedIdx).getInt();
         String message = new String(decryptedMsg);
 
+        System.out.println(message);
         index = nextIdx;
         token = decryptedToken;
 

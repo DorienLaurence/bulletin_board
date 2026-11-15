@@ -109,9 +109,12 @@ public final class InMemoryBulletinBoard implements BulletinBoard {
     @Override
     public String toString() {
         StringBuilder builder = new StringBuilder();
+        int count=0;
         for(Cell cell : cells) {
+            builder.append(count+" : ");
             builder.append(cell.toString());
             builder.append("\n");
+            count++;
         }
         return builder.toString();
     }
