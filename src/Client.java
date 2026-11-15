@@ -21,6 +21,7 @@ public class Client {
     private SecretKey secretKeySend;
     private int indexSend;
     private byte[] tokenSend;
+
     private SecretKey secretKeyReceive;
     private int indexReceive;
     private byte[] tokenReceive;
@@ -64,36 +65,15 @@ public class Client {
         random.nextBytes(ackSecret);
 
 
-        // encrypteer message, nextIdx, nextToken en bevestiging(en salt voor KDF)
-        byte[] iv = new byte[ivLength];
-        random.nextBytes(iv);
+        // combineer message, nextIdx, nextToken en bevestiging(en salt voor KDF)
+        MessagePacket messagePacket= new MessagePacket(message, nextIdx, nextToken, ackSecret, salt);
+        byte[] combined= messagePacket.encode();
 
-        Cipher cipher = Cipher.getInstance(ALGORITHM);
-        cipher.init(Cipher.ENCRYPT_MODE, secretKeySend,new GCMParameterSpec(tagLength, iv));
+        //encrypteer
+        byte[] encrypted =MessageCipher.encrypt(secretKeySend,combined, random);
 
-        // origineel bericht, nextIdx en token, salt tot 1 byte array
-        // converteer de message naar bytes + alloceer exacte capaciteit en vul in
-        byte[] messageBytes = message.getBytes(StandardCharsets.UTF_8);
-        byte[] combined = ByteBuffer.allocate(
-                        messageBytes.length + Integer.BYTES + nextToken.length + BulletinBoard.ackSecretLength +salt.length)
-                .put(messageBytes)
-                .putInt(nextIdx)
-                .put(nextToken)
-                .put(ackSecret)
-                .put(salt)
-                .array();
-
-        byte[] encryptedMsg = cipher.doFinal(combined);
-
-        //Na encrypted message nog iv toevoegen
-        byte [] encryptedMsgAndIV = ByteBuffer.allocate(iv.length + encryptedMsg.length)
-                .put(iv)
-                .put(encryptedMsg)
-                .array();
-
-        // write encrypted message op index met hash van token naar bulletin board
-        MessageDigest md = MessageDigest.getInstance("SHA-256");
-        board.add(indexSend, encryptedMsgAndIV, md.digest(tokenSend), md.digest(ackSecret));
+        //plaats op board en hash token & bevestiging
+        board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
 
         // overschrijf huidige index en token met volgende
         indexSend = nextIdx;
@@ -116,7 +96,6 @@ public class Client {
         UUID messageId= pkdMessage.id();
         byte[] u = pkdMessage.message();
 
-
         // decrypt
         // u bestaat uit 4 delen:
         // 1: message (variabele lengte)
@@ -124,40 +103,23 @@ public class Client {
         // 3: nextToken (32 bytes)
         // 4: salt (32 bytes)
 
-        int offset = 0;
-        byte[] iv= Arrays.copyOfRange(u, offset, offset += ivLength);
-        byte[] encryptedMsg = Arrays.copyOfRange(u, offset, u.length);
+        byte[] combinedPlaintext =MessageCipher.decrypt(secretKeyReceive, u);
+        MessagePacket messagePacket= MessagePacket.decode(combinedPlaintext);
+        String message= messagePacket.message();
+        int nextIdx= messagePacket.nextIndex();
+        byte[] nextToken= messagePacket.nextToken();
 
-        Cipher cipher = Cipher.getInstance(ALGORITHM);
-        cipher.init(Cipher.DECRYPT_MODE, secretKeyReceive, new GCMParameterSpec(tagLength, iv));
-
-        byte[] decryptedCombined = cipher.doFinal(encryptedMsg);
-
-        int messageLength = decryptedCombined.length - idxLength - tokenLength - saltLength - BulletinBoard.ackSecretLength;
-
-        if (messageLength < 0) throw new IllegalStateException("Decrypted data is te kort");
-
-        offset = 0;
-
-        byte[] decryptedMsg = Arrays.copyOfRange(decryptedCombined, offset, offset += messageLength);
-        byte[] decryptedIdx = Arrays.copyOfRange(decryptedCombined, offset, offset += Integer.BYTES);
-        byte[] decryptedToken = Arrays.copyOfRange(decryptedCombined, offset, offset += tokenLength);
-        byte[] decryptedAckSecret= Arrays.copyOfRange(decryptedCombined, offset, offset += BulletinBoard.ackSecretLength);
-        byte[] decryptedSalt = Arrays.copyOfRange(decryptedCombined, offset, offset += saltLength);
-
-        int nextIdx = ByteBuffer.wrap(decryptedIdx).getInt();
-        String message = new String(decryptedMsg, StandardCharsets.UTF_8);
 
         //check of ackSecret overeenkomt met de hash in entry -> JA: verwijderen
-        if(!board.ack(indexReceive,messageId, decryptedAckSecret)){
+        if(!board.ack(indexReceive,messageId, messagePacket.ackSecret())){
             return;
         }
 
         System.out.println(message);
         indexReceive = nextIdx;
-        tokenReceive = decryptedToken;
+        tokenReceive = nextToken;
 
-        secretKeyReceive = KeyDerivation.deriveKey(secretKeyReceive, decryptedSalt);
+        secretKeyReceive = KeyDerivation.deriveKey(secretKeyReceive, messagePacket.salt());
 
 
     }
