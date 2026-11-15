@@ -15,10 +15,14 @@ import org.bouncycastle.jce.spec.ElGamalParameterSpec;
 
 
 public class Client {
+    private String name;
     private InMemoryBulletinBoard board;
-    private SecretKey secretKey;
-    private int index;
-    private byte[] token;
+    private SecretKey secretKeySend;
+    private int indexSend;
+    private byte[] tokenSend;
+    private SecretKey secretKeyReceive;
+    private int indexReceive;
+    private byte[] tokenReceive;
 
     private final int tokenLength= 32;
     private final int saltLength=32;
@@ -27,12 +31,19 @@ public class Client {
     private final int tagLength=128;
     private static final String ALGORITHM= "AES/GCM/NoPadding";
 
-    public Client(InMemoryBulletinBoard board, ChannelState state) {
+    public Client(String name,InMemoryBulletinBoard board, ChannelState state) {
+        this.name = name;
         this.board = board;
-        secretKey= state.key();
-        index= state.index();
-        token= state.token();
+        secretKeySend= state.key();
+        indexSend= state.index();
+        tokenSend= state.token();
+        secretKeyReceive= state.key();
+        indexReceive= state.index();
+        tokenReceive= state.token();
+    }
 
+    private void write(String message){
+        System.out.println(name+ ": "+ message);
     }
 
 
@@ -54,7 +65,7 @@ public class Client {
         random.nextBytes(iv);
 
         Cipher cipher = Cipher.getInstance(ALGORITHM);
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey,new GCMParameterSpec(tagLength, iv));
+        cipher.init(Cipher.ENCRYPT_MODE, secretKeySend,new GCMParameterSpec(tagLength, iv));
 
         // origineel bericht, nextIdx en token, salt tot 1 byte array
         // converteer de message naar bytes + alloceer exacte capaciteit en vul in
@@ -77,19 +88,20 @@ public class Client {
 
         // write encrypted message op index met hash van token naar bulletin board
         MessageDigest md = MessageDigest.getInstance("SHA-256");
-        board.add(index, encryptedMsgAndIV, md.digest(token));
+        board.add(indexSend, encryptedMsgAndIV, md.digest(tokenSend));
 
         // overschrijf huidige index en token met volgende
-        index = nextIdx;
-        token = nextToken;
+        indexSend = nextIdx;
+        tokenSend = nextToken;
 
         // genereer nieuwe symmetrische key
-        secretKey = KeyDerivation.deriveKey(secretKey, salt);
+        secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
+        write(message);
 
     }
 
     public void receive() throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException {
-        Optional<byte[]> optionalU = board.get(index, token);
+        Optional<byte[]> optionalU = board.get(indexReceive, tokenReceive);
 
         if (optionalU.isEmpty()) {
             return;
@@ -109,7 +121,7 @@ public class Client {
         byte[] encryptedMsg = Arrays.copyOfRange(u, offset, u.length);
 
         Cipher cipher = Cipher.getInstance(ALGORITHM);
-        cipher.init(Cipher.DECRYPT_MODE, secretKey, new GCMParameterSpec(tagLength, iv));
+        cipher.init(Cipher.DECRYPT_MODE, secretKeyReceive, new GCMParameterSpec(tagLength, iv));
 
         byte[] decryptedCombined = cipher.doFinal(encryptedMsg);
 
@@ -128,10 +140,10 @@ public class Client {
         String message = new String(decryptedMsg);
 
         System.out.println(message);
-        index = nextIdx;
-        token = decryptedToken;
+        indexReceive = nextIdx;
+        tokenReceive = decryptedToken;
 
-        secretKey = KeyDerivation.deriveKey(secretKey, decryptedSalt);
+        secretKeyReceive = KeyDerivation.deriveKey(secretKeyReceive, decryptedSalt);
 
     }
 }

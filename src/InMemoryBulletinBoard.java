@@ -107,7 +107,7 @@ public final class InMemoryBulletinBoard implements BulletinBoard {
     }
 
     @Override
-    public String toString() {
+    public synchronized String toString() {
         StringBuilder builder = new StringBuilder();
         int count=0;
         for(Cell cell : cells) {
