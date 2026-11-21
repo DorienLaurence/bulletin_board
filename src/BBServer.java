@@ -1,0 +1,210 @@
+import java.rmi.RemoteException;
+import java.rmi.registry.LocateRegistry;
+import java.rmi.registry.Registry;
+import java.rmi.server.UnicastRemoteObject;
+import java.security.MessageDigest;
+import java.util.*;
+
+public class BBServer extends UnicastRemoteObject implements BulletinBoard {
+
+    private final List<BBServer.Cell> cells;
+
+
+    private static Registry registry;
+    private static BBServer instance;
+
+    private BBServer(int cellCount) throws RemoteException {
+        if (cellCount <= 0) {
+            throw new IllegalArgumentException("Het aantal cellen moet positief zijn");
+        }
+        List<BBServer.Cell> allocated = new ArrayList<>(cellCount);
+        for (int i = 0; i < cellCount; i++) {
+            allocated.add(new BBServer.Cell());
+        }
+        cells = List.copyOf(allocated);
+
+    }
+
+    @Override
+    public  void add(int index, byte[] value, byte[] tag, byte[] ackHash) {
+        Objects.requireNonNull(value, "value mag niet null zijn");
+        Objects.requireNonNull(tag, "tag mag niet null zijn");
+        Objects.requireNonNull(ackHash, "ackHash mag niet null zijn");
+
+        if (tag.length != Tags.LENGTH_BYTES || ackHash.length != Tags.LENGTH_BYTES) {
+            throw new IllegalArgumentException("Een SHA-256-tag/bevestiging moet 32 bytes bevatten");
+        }
+        // Kopieer arrays: de aanroeper mag opgeslagen gegevens niet achteraf wijzigen.
+        cellAt(index).add(new BBServer.Entry(value.clone(), tag.clone() ,ackHash.clone()));
+    }
+
+    @Override
+    public Optional<PeekedMessage> get(int index, byte[] token) {
+        byte[] wantedTag = Tags.fromToken(token);
+        return cellAt(index).peek(wantedTag);
+    }
+
+    public boolean ack(int index, UUID messageId, byte[] ackSecret) {
+        Objects.requireNonNull(messageId, "messageId mag niet null zijn");
+        Objects.requireNonNull(ackSecret, "ackSecret mag niet null zijn");
+        if (ackSecret.length != ackSecretLength) {
+            throw new IllegalArgumentException("Een bevestigingsgeheim moet 32 bytes bevatten");
+        }
+        return cellAt(index).ack(messageId, Tags.fromToken(ackSecret));
+    }
+
+
+    private BBServer.Cell cellAt(int index) {
+        return cells.get(Math.floorMod(index, cells.size()));
+    }
+
+    public int getCellCount() {
+        return cells.size();
+    }
+
+    @Override
+    public synchronized String toString() {
+        StringBuilder builder = new StringBuilder();
+        int count=0;
+        for(BBServer.Cell cell : cells) {
+            builder.append(count+" : ");
+            builder.append(cell.toString());
+            builder.append("\n");
+            count++;
+        }
+        return builder.toString();
+    }
+
+
+
+
+
+
+    static void run() throws Exception {
+        int registryPort = 1099;
+
+        registry = LocateRegistry.createRegistry(registryPort);
+        registry.rebind("BulletinBoardService", new BBServer(10));
+
+        while (true) {
+            Thread.sleep(10_000);
+            System.out.println("Server is alive");
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    private static final class Cell {
+        private final List<BBServer.Entry> entries = new ArrayList<>();
+
+        private synchronized void add(BBServer.Entry candidate) {
+            //checken op dubbele entries met zelfde inhoud; als dubbele gevonden -> return
+            for (BBServer.Entry existing : entries) {
+                if (MessageDigest.isEqual(existing.tag, candidate.tag)
+                        && Arrays.equals(existing.value, candidate.value)) {
+                    return;
+                }
+            }
+            entries.add(candidate);
+        }
+
+        //neem bericht met bep. tag uit cell -> verwijdert
+        private synchronized Optional<byte[]> take(byte[] wantedTag) {
+            Iterator<BBServer.Entry> iterator = entries.iterator();
+
+            //overlopen v. alle entries -> tag gelijk -> verwijder
+            while (iterator.hasNext()) {
+                BBServer.Entry entry = iterator.next();
+
+                //OPM: (t1, v1) (t1, v2) -> pak oudste, eerste
+                if (MessageDigest.isEqual(entry.tag, wantedTag)) {
+                    byte[] result = entry.value.clone();
+                    iterator.remove();
+                    return Optional.of(result);
+                }
+            }
+            return Optional.empty();
+        }
+
+        //retourneert encr. M. + UUID
+        private synchronized Optional<PeekedMessage> peek(byte[] tag){
+            Iterator<BBServer.Entry> iterator = entries.iterator();
+
+            //overlopen van alle entries -> tag gelijk en ackHash!=null -> retourneer
+            while(iterator.hasNext()){
+                BBServer.Entry entry = iterator.next();
+
+                if(entry.ackHash !=null  &&MessageDigest.isEqual(entry.tag, tag)){
+                    PeekedMessage pkMessage= new PeekedMessage(entry.id, entry.value.clone());
+                    return Optional.of(pkMessage);
+                }
+            }
+            return Optional.empty();
+        }
+
+        private synchronized boolean ack(UUID messageID, byte[] ackHash){
+            return entries.removeIf(entry -> messageID.equals(entry.id)
+                    && MessageDigest.isEqual(ackHash, entry.ackHash));
+        }
+
+        @Override
+        public String toString() {
+            StringBuilder builder = new StringBuilder();
+            for (BBServer.Entry entry : entries) {
+                builder.append(entry.toString());
+                builder.append(" ");
+            }
+            return builder.toString();
+        }
+    }
+
+    private static final class Entry {
+        private final byte[] value;
+        private final byte[] tag;
+        private final UUID id;
+        private final byte[] ackHash;
+
+
+        private Entry(byte[] value, byte[] tag, byte[] ackHash) {
+            this.value = value;
+            this.tag = tag;
+            this.id = UUID.randomUUID();
+            this.ackHash = ackHash;
+        }
+
+        @Override
+        public String toString() {
+            StringBuilder builder = new StringBuilder();
+            builder.append("[ " + Base64.getEncoder().encodeToString(tag));
+            builder.append(" | " + Base64.getEncoder().encodeToString(value));
+            builder.append(" | " + id);
+            builder.append(" | " + Base64.getEncoder().encodeToString(ackHash)+" ]");
+            return builder.toString();
+        }
+    }
+}
