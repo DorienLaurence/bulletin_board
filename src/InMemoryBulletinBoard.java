@@ -22,7 +22,7 @@ public final class InMemoryBulletinBoard implements BulletinBoard {
             entries.add(candidate);
         }
 
-        //neem bericht met bep. tag uit cell
+        //neem bericht met bep. tag uit cell -> verwijdert
         private synchronized Optional<byte[]> take(byte[] wantedTag) {
             Iterator<Entry> iterator = entries.iterator();
 
@@ -40,6 +40,27 @@ public final class InMemoryBulletinBoard implements BulletinBoard {
             return Optional.empty();
         }
 
+        //retourneert encr. M. + UUID
+        private synchronized Optional<PeekedMessage> peek(byte[] tag){
+            Iterator<Entry> iterator = entries.iterator();
+
+            //overlopen van alle entries -> tag gelijk en ackHash!=null -> retourneer
+            while(iterator.hasNext()){
+                Entry entry = iterator.next();
+
+                if(entry.ackHash !=null  &&MessageDigest.isEqual(entry.tag, tag)){
+                    PeekedMessage pkMessage= new PeekedMessage(entry.id, entry.value.clone());
+                    return Optional.of(pkMessage);
+                }
+            }
+            return Optional.empty();
+        }
+
+        private synchronized boolean ack(UUID messageID, byte[] ackHash){
+            return entries.removeIf(entry -> messageID.equals(entry.id)
+                    && MessageDigest.isEqual(ackHash, entry.ackHash));
+        }
+
         @Override
         public String toString() {
             StringBuilder builder = new StringBuilder();
@@ -54,17 +75,24 @@ public final class InMemoryBulletinBoard implements BulletinBoard {
     private static final class Entry {
         private final byte[] value;
         private final byte[] tag;
+        private final UUID id;
+        private final byte[] ackHash;
 
-        private Entry(byte[] value, byte[] tag) {
+
+        private Entry(byte[] value, byte[] tag, byte[] ackHash) {
             this.value = value;
             this.tag = tag;
+            this.id = UUID.randomUUID();
+            this.ackHash = ackHash;
         }
 
         @Override
         public String toString() {
             StringBuilder builder = new StringBuilder();
             builder.append("[ " + Base64.getEncoder().encodeToString(tag));
-            builder.append(" | " + Base64.getEncoder().encodeToString(value)+" ]");
+            builder.append(" | " + Base64.getEncoder().encodeToString(value));
+            builder.append(" | " + id);
+            builder.append(" | " + Base64.getEncoder().encodeToString(ackHash)+" ]");
             return builder.toString();
         }
     }
@@ -81,21 +109,31 @@ public final class InMemoryBulletinBoard implements BulletinBoard {
     }
 
     @Override
-    public void add(int index, byte[] value, byte[] tag) {
+    public  void add(int index, byte[] value, byte[] tag, byte[] ackHash) {
         Objects.requireNonNull(value, "value mag niet null zijn");
         Objects.requireNonNull(tag, "tag mag niet null zijn");
+        Objects.requireNonNull(ackHash, "ackHash mag niet null zijn");
 
-        if (tag.length != Tags.LENGTH_BYTES) {
-            throw new IllegalArgumentException("Een SHA-256-tag moet 32 bytes bevatten");
+        if (tag.length != Tags.LENGTH_BYTES || ackHash.length != Tags.LENGTH_BYTES) {
+            throw new IllegalArgumentException("Een SHA-256-tag/bevestiging moet 32 bytes bevatten");
         }
         // Kopieer arrays: de aanroeper mag opgeslagen gegevens niet achteraf wijzigen.
-        cellAt(index).add(new Entry(value.clone(), tag.clone()));
+        cellAt(index).add(new Entry(value.clone(), tag.clone() ,ackHash.clone()));
     }
 
     @Override
-    public Optional<byte[]> get(int index, byte[] token) {
+    public Optional<PeekedMessage> get(int index, byte[] token) {
         byte[] wantedTag = Tags.fromToken(token);
-        return cellAt(index).take(wantedTag);
+        return cellAt(index).peek(wantedTag);
+    }
+
+    public boolean ack(int index, UUID messageId, byte[] ackSecret) {
+        Objects.requireNonNull(messageId, "messageId mag niet null zijn");
+        Objects.requireNonNull(ackSecret, "ackSecret mag niet null zijn");
+        if (ackSecret.length != ackSecretLength) {
+            throw new IllegalArgumentException("Een bevestigingsgeheim moet 32 bytes bevatten");
+        }
+        return cellAt(index).ack(messageId, Tags.fromToken(ackSecret));
     }
 
     private Cell cellAt(int index) {

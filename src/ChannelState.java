@@ -6,13 +6,14 @@ import java.util.Objects;
 
 
 final class ChannelState {
-    private final SecretKey key;
-    private final int index;
-    private byte[] token= new byte[TOKEN_BYTES];
-
     static final int TOKEN_BYTES = 32;
     private static final int AES_KEY_BITS = 256;
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final SecretKey key;
+    private final int index;
+    private byte[] token;
+
 
     ChannelState(int cellCount) throws NoSuchAlgorithmException {
         if(cellCount <= 0) {
@@ -21,11 +22,13 @@ final class ChannelState {
         KeyGenerator keyGenerator = KeyGenerator.getInstance("AES");
         keyGenerator.init(AES_KEY_BITS, RANDOM);
         key = keyGenerator.generateKey();
-
         index= RANDOM.nextInt(cellCount);
+        token= new byte[TOKEN_BYTES];
         RANDOM.nextBytes(token);
     }
 
+    //Deze constructor diende voor als we ChannelState object zouden willen bijhouden in client
+    //ipv alles appart in client bijhouden zoals nu: indexReceive, tokenReceive, ....
     ChannelState(SecretKey key, int index, byte[] token) {
         this.key = Objects.requireNonNull(key, "key");
         Objects.requireNonNull(token, "token");
