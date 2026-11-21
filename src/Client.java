@@ -55,7 +55,7 @@ public class Client {
         // genereer random volgende index
         int nextIdx = random.nextInt(board.getCellCount());
         // genereer random volgende token
-        byte[] nextToken = new byte[saltLength];
+        byte[] nextToken = new byte[tokenLength];
         random.nextBytes(nextToken);
         // genereer een salt voor de volgende key
         byte[] salt = new byte[saltLength];
