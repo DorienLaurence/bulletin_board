@@ -4,16 +4,26 @@ import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
 import java.security.MessageDigest;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
-    private final List<BBServer.Cell> cells;
-
-
+    static final String BINDING= "BulletinBoardService";
     private static Registry registry;
     private static BBServer instance;
 
-    private BBServer(int cellCount) throws RemoteException {
+    private final int partition;
+    private final int partitions;
+
+    private final List<BBServer.Cell> cells;
+    private final AtomicLong requests = new AtomicLong(); //TODO: voor in toekomst, load balancing
+
+
+
+    //OPMERKING: cellCount per server
+    private BBServer(int cellCount, int partition, int partitions) throws RemoteException {
+        this.partition = partition;
+        this.partitions = partitions;
         if (cellCount <= 0) {
             throw new IllegalArgumentException("Het aantal cellen moet positief zijn");
         }
@@ -39,9 +49,9 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
     }
 
     @Override
-    public Optional<PeekedMessage> get(int index, byte[] token) {
+    public PeekedMessage get(int index, byte[] token) {
         byte[] wantedTag = Tags.fromToken(token);
-        return cellAt(index).peek(wantedTag);
+        return cellAt(index).peek(wantedTag).orElse(null);
     }
 
     public boolean ack(int index, UUID messageId, byte[] ackSecret) {
@@ -76,46 +86,25 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
     }
 
 
-
-
-
-
     static void run() throws Exception {
-        int registryPort = 1099;
-
+        int partition= Integer.parseInt(System.getenv("PARTITION"));
+        int partitions = Config.envInt("PARTITIONS", 3);
+        int registryPort = Config.envInt("REGISTRY_PORT", 1099);
+        if (partition < 0 || partition >= partitions) {
+            throw new IllegalArgumentException("PARTITION must be in [0, " + partitions + ")");
+        }
+        instance = new BBServer(Config.envInt("CELLCOUNT", 20),partition, partitions);
         registry = LocateRegistry.createRegistry(registryPort);
-        registry.rebind("BulletinBoardService", new BBServer(10));
+
+        int stubPort= Config.envInt("EXPORT_PORT", 0);
+        BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
+        registry.rebind(BINDING, stub);
 
         while (true) {
             Thread.sleep(10_000);
             System.out.println("Server is alive");
         }
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 

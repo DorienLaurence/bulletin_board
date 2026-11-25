@@ -2,49 +2,109 @@ import javax.crypto.BadPaddingException;
 import javax.crypto.IllegalBlockSizeException;
 import javax.crypto.NoSuchPaddingException;
 import javax.crypto.SecretKey;
-import java.rmi.NotBoundException;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
-import java.security.InvalidAlgorithmParameterException;
-import java.security.InvalidKeyException;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
-import java.util.Optional;
-import java.util.UUID;
+import java.rmi.server.RMISocketFactory;
+import java.security.*;
+import java.util.*;
+
+import static java.lang.System.console;
 
 public class BBClient {
-
     private String name;
-    private static BulletinBoard board;
-
-    private SecretKey secretKeySend;
-    private int indexSend;
-    private byte[] tokenSend;
-
-    private SecretKey secretKeyReceive;
-    private int indexReceive;
-    private byte[] tokenReceive;
-
     private final int tokenLength= 32;
     private final int saltLength=32;
+    private final List<ServerHandle> servers= new ArrayList<>();
+    private HashMap<String,ClientChannels> contacts= new HashMap<>();
+    private final int totalCells;
 
-    public BBClient(String name, ChannelState sendState, ChannelState receiveState) {
-        this.name = name;
-        secretKeySend= sendState.key();
-        indexSend= sendState.index();
-        tokenSend= sendState.token();
-        secretKeyReceive= receiveState.key();
-        indexReceive= receiveState.index();
-        tokenReceive= receiveState.token();
 
+    record ClientChannels(ChannelState send, ChannelState receive){ }
+    static final class ServerHandle {
+        final String host;
+        final int port;
+        private BulletinBoard stub;
+
+        ServerHandle(String hostPort) throws Exception {
+            String[] parts = hostPort.trim().split(":");
+            this.host = parts[0];
+            this.port = Integer.parseInt(parts[1]);
+            // NOTE: the stub is looked up once, here, and then used forever.
+            Registry registry = LocateRegistry.getRegistry(host, port);
+            this.stub = (BulletinBoard) registry.lookup(BBServer.BINDING);
+        }
+
+        BulletinBoard stub() {
+            return stub;
+        }
+
+        @Override
+        public String toString() {
+            return host + ":" + port;
+        }
     }
+
+    public BBClient(String serverList) throws Exception {
+        int cellsPerPartition=0;
+
+        for (String address: serverList.split(",")) {
+            ServerHandle server = new ServerHandle(address);
+            int localCells = server.stub().getCellCount();
+            //laatste check of evenveel cells als partitie ervoor
+            if (localCells <= 0 || (!servers.isEmpty() && localCells != cellsPerPartition)) {
+                throw new IllegalStateException("Alle partities moeten evenveel cellen hebben en minstens één cel.");
+            }
+            cellsPerPartition = localCells;
+            servers.add(server);
+        }
+        this.totalCells = cellsPerPartition * servers.size();
+    }
+
+    public synchronized void addContact(String username, ClientChannels initial) {
+        if (username.isBlank() || username.chars().anyMatch(Character::isWhitespace) || username.contains("=")) {
+            throw new IllegalArgumentException("Gebruik een contactnaam zonder spaties of gelijkteken.");
+        }
+
+        //TODO: zorgen dat geen foutmelding opgooid en recovered
+        if (contacts.putIfAbsent(username, initial) != null) {
+            throw new IllegalArgumentException("Contact bestaat al: " + username);
+        }
+    }
+
 
     private void write(String message){
         System.out.println(name+ ": "+ message);
     }
 
-    public void send(String message) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException {
+    int partitionOf(int cell) {
+        return Math.floorMod(cell, servers.size());
+    }
+
+    private ClientChannels getClientChannelsUser(String user) {
+        ClientChannels contact = contacts.get(user);
+        if (contact == null) {
+            throw new IllegalArgumentException("Onbekend lokaal contact: " + user);
+        }
+        return contact;
+    }
+
+
+    public synchronized void send(String message, String sendToUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException {
+        ClientChannels contact = getClientChannelsUser(sendToUser);
+        ChannelState sendState = contact.send();
+
+        SecretKey secretKeySend= sendState.key();
+        int indexSend= sendState.index();
+        byte[] tokenSend= sendState.token();
+        BulletinBoard board= servers.get(partitionOf(indexSend)).stub();
+
         SecureRandom random = new SecureRandom();
 
         // genereer random volgende index
@@ -70,21 +130,26 @@ public class BBClient {
         //plaats op board en hash token & bevestiging
         board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
 
-        // overschrijf huidige index en token met volgende
-        indexSend = nextIdx;
-        tokenSend = nextToken;
-
         // genereer nieuwe symmetrische key
         secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
+        sendState= new ChannelState(secretKeySend, nextIdx, nextToken);
         write(message);
 
     }
 
-    public void receive() throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException {
-        Optional<BulletinBoard.PeekedMessage> optionalU = board.get(indexReceive, tokenReceive);
+    public synchronized Optional<String> receive(String fromUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException {
+        ClientChannels contact = getClientChannelsUser(fromUser);
+        ChannelState receiveState = contact.receive();
+
+        SecretKey secretKeyReceive= receiveState.key();
+        int indexReceive= receiveState.index();
+        byte[] tokenReceive= receiveState.token();
+        BulletinBoard board= servers.get(partitionOf(indexReceive)).stub();
+
+        Optional<BulletinBoard.PeekedMessage> optionalU =  Optional.ofNullable(board.get(indexReceive, tokenReceive));
 
         if (optionalU.isEmpty()) {
-            return;
+            return Optional.empty();
         }
 
         BulletinBoard.PeekedMessage pkdMessage = optionalU.get();
@@ -107,53 +172,129 @@ public class BBClient {
 
         //check of ackSecret overeenkomt met de hash in entry -> JA: verwijderen
         if(!board.ack(indexReceive,messageId, messagePacket.ackSecret())){
-            return;
+            throw new IllegalStateException("Het bord heeft het opgehaalde bericht niet bevestigd.");
         }
-
-        System.out.println(message);
-        indexReceive = nextIdx;
-        tokenReceive = nextToken;
 
         secretKeyReceive = KeyDerivation.deriveKey(secretKeyReceive, messagePacket.salt());
-
+        receiveState= new ChannelState(secretKeyReceive, nextIdx, nextToken);
+        return Optional.of(message);
 
     }
 
+    private static void installConnectTimeout(int timeoutMs) throws IOException {
+        RMISocketFactory.setSocketFactory(new RMISocketFactory() {
+            @Override
+            public Socket createSocket(String host, int port) throws IOException {
+                Socket socket = new Socket();
+                socket.connect(new InetSocketAddress(host, port), timeoutMs);
+                return socket;
+            }
 
-    static void run() throws Exception{
+            @Override
+            public ServerSocket createServerSocket(int port) throws IOException {
+                return new ServerSocket(port);
+            }
+        });
+    }
 
-        try {
+    void run() throws Exception{
+        String serverList = Config.env("SERVERS", "localhost:1099");
+        String mode = Config.env("MODE", "auto");
+        installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
+
+        System.out.printf("[%s] Verbonden met het bord, modus %s%n", name, mode);
             // TODO: aanpassen naar een ServerHandle als we met partitions werken
-
-            Registry registry = LocateRegistry.getRegistry("localhost", 1099);
-            board = (BulletinBoard) registry.lookup("BulletinBoardService");
-
             // TODO: client attributes configureren via environment vairables
-            // Config.env()...
-            // ipv hard coded
 
-            String name = "Client1";
-            ChannelState c1ToCx= new ChannelState(board.getCellCount());
-            ChannelState cxToC1= new ChannelState(board.getCellCount());
+        BBClient client= new BBClient(serverList);
 
 
-            BBClient client = new BBClient(name, c1ToCx, cxToC1);
-
-            client.test();
-        } catch (Exception e) {
-            System.out.println(e);
+        switch(mode){
+            case "manual" -> interactive();
+            case "auto" -> automatic(Config.envInt("INTERVAL_MS",500));
+            default -> throw new IllegalStateException("Ongekende mode: " + mode);
         }
 
-
     }
 
+
+    /** OPMERKING: momenteel crasht systeem als er een Exception wordt opgegooid -> vermijden dus catch aanpassen **/
+    public void poll(String fromUser) throws GeneralSecurityException, RemoteException {
+        try{
+            readAndPrint(false,fromUser);
+        }catch(GeneralSecurityException | RemoteException | RuntimeException failure){
+            System.err.printf("[%s] Automatische ontvangst gestopt: %s%n", name, failure);
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private synchronized void readAndPrint(boolean reportEmpty, String fromUser) throws GeneralSecurityException, RemoteException {
+        Optional<String> message = receive(fromUser);
+        if (message.isPresent()) {
+            System.out.printf("[%s] Ontvangen: %s%n", name, message.get());
+        } else if (reportEmpty) {
+            System.out.printf("[%s] Geen nieuw bericht.%n", name);
+        }
+    }
+
+    private void interactive() throws IOException, GeneralSecurityException {
+        System.out.println("commands: /send <message> <toUser> | /read <fromUser> | quit");
+        BufferedReader input= new BufferedReader(new InputStreamReader(System.in));
+
+        while(true){
+            System.out.print("> ");
+            System.out.flush();
+            String line= input.readLine();
+            if (line == null || line.equals("/quit")) {
+                return;
+            }
+            String[] w = line.trim().split("\\s+", 3);
+            try {
+                if (w[0].equals("/read") && w.length == 2) {
+                    readAndPrint(true, w[1]); //TODO: verander naar poll
+                } else if(w[0].equals("/send") && w.length == 3) {
+                    send(w[1], w[2]);
+                } else if (!w[0].isEmpty()) {
+                    System.out.println("commands: /send <message> <toUser> | /read <fromUser> | quit");
+                }
+            }catch (Exception e) {
+                System.out.println("error: " + e);
+            }
+        }
+    }
+
+    //TODO: moet aangepast worden
+    private void automatic(int intervalMs) throws GeneralSecurityException, RemoteException, InterruptedException {
+
+        int idxReceiver= 0;
+        long number=0;
+
+        while(true){
+            List<String> recipients = contactNames();
+            if(!recipients.isEmpty()){
+                String receiverUser= recipients.get(idxReceiver);
+                send("Automatisch bericht "+ number + " van " + name, receiverUser);
+
+                idxReceiver= (idxReceiver+1)% recipients.size();
+
+                for (String fromUser : contactNames()) {
+                    poll(fromUser);
+                }
+                Thread.sleep(intervalMs);
+            }
+
+        }
+    }
+
+
+    private synchronized List<String> contactNames() {
+        return List.copyOf(contacts.keySet());
+    }
 
     // TODO: maak auto(), manual()... clients
     // Test client door een send (geen receive want test voor slechts 1 client)
     // NOG GEEN INTERACTIE TUSSEN CLIENTS MOGELIJK!!
-    private void test() throws InvalidAlgorithmParameterException, NoSuchPaddingException, IllegalBlockSizeException, NoSuchAlgorithmException, BadPaddingException, InvalidKeyException, RemoteException {
-        send("messageTest");
-    }
+
 }
 
 
