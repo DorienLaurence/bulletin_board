@@ -7,7 +7,7 @@ import java.util.UUID;
 
 public interface BulletinBoard extends Remote {
     int ackSecretLength=32;
-    int cellCount;
+//    int cellCount;
 
     record PeekedMessage(UUID id, byte[] message) implements Serializable { }
 

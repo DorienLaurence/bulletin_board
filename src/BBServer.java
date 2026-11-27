@@ -48,6 +48,8 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
         cellAt(index).add(new BBServer.Entry(value.clone(), tag.clone() ,ackHash.clone()));
     }
 
+
+
     @Override
     public PeekedMessage get(int index, byte[] token) {
         byte[] wantedTag = Tags.fromToken(token);
@@ -65,7 +67,8 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
 
     private BBServer.Cell cellAt(int index) {
-        return cells.get(Math.floorMod(index, cells.size()));
+        // gebruik van //: index// aantalservers
+        return cells.get(index,cells.size());
     }
 
     public int getCellCount() {
