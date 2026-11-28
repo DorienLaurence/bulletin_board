@@ -276,7 +276,7 @@ public class BBClient {
         String name = Config.require("CLIENT_NAME");
         Log.info("name=%s mode=%s SERVERS=%s%s", name, mode, serverList,
                 System.getenv("SERVERS") == null ? " (default: SERVERS is not set)" : "");
-        //installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
+        installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
 
         System.out.printf("[%s] Verbonden met het bord, modus %s%n", name, mode);
 
