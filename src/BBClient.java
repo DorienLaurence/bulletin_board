@@ -22,7 +22,9 @@ public class BBClient {
     private String name;
     private final int tokenLength= 32;
     private final int saltLength=32;
+
     private final List<ServerHandle> servers= new ArrayList<>();
+
     private final HashMap<String,ClientChannels> contacts= new HashMap<>();
     private final int totalCells;
 
@@ -37,20 +39,23 @@ public class BBClient {
             String[] parts = hostPort.trim().split(":");
             this.host = parts[0];
             this.port = Integer.parseInt(parts[1]);
-            Registry registry = LocateRegistry.getRegistry(host, port);
-            this.stub = (BulletinBoard) registry.lookup(BBServer.BINDING);
+            /*Registry registry = LocateRegistry.getRegistry(host, port);
+            this.stub = (BulletinBoard) registry.lookup(BBServer.BINDING);*/
+            stub();
         }
 
-        BulletinBoard stub() throws RemoteException, NotBoundException {
+        BulletinBoard stub() throws Exception {
+            if (stub == null) {
+                Registry registry = LocateRegistry.getRegistry(host, port);
+                stub = (BulletinBoard) registry.lookup(BBServer.BINDING);
+            }
             return stub;
         }
 
-
-
-        BulletinBoard reconnect() throws RemoteException, NotBoundException {
-            Registry registry = LocateRegistry.getRegistry(host, port);
-            return stub = (BulletinBoard) registry.lookup(BBServer.BINDING);
+        void invalidateStub() {
+            stub = null;
         }
+
 
         @Override
         public String toString() {
@@ -91,7 +96,7 @@ public class BBClient {
         System.out.println(name+ ": "+ message);
     }
 
-    int partitionOf(int cell) {
+    int partitionOf(int cell) { // TODO: check of correct
         return Math.floorMod(cell, servers.size());
     }
 
@@ -104,13 +109,14 @@ public class BBClient {
     }
 
 
-    public synchronized void send(String message, String sendToUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException, NotBoundException {
+    public synchronized void send(String message, String sendToUser) throws Exception {
         ClientChannels contact = getClientChannelsUser(sendToUser);
         ChannelState sendState = contact.send();
 
         SecretKey secretKeySend= sendState.key();
         int indexSend= sendState.index();
         byte[] tokenSend= sendState.token();
+
         ServerHandle server= servers.get(partitionOf(indexSend));
         BulletinBoard board = server.stub();
 
@@ -141,8 +147,14 @@ public class BBClient {
             board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
         }
         catch(Exception e){
-            board = server.reconnect();
-            board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
+            server.invalidateStub();
+            throw e;
+            //TODO: vindt een oplossing voor reconnect,
+            // als je gewoon reconnect doet, en de server is nog niet terug herstart, dan failt je reconnect en heb je ook weer een fail
+            // dus voorlopig invalidate stub en throw e
+            // moet nog opl vinden voor reconnect zodat je toch nog kan adden
+            /*board = server.reconnect();
+            board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));*/
         }
 
         // genereer nieuwe symmetrische key
@@ -155,7 +167,7 @@ public class BBClient {
 
     }
 
-    public synchronized Optional<String> receive(String fromUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException, NotBoundException {
+    public synchronized Optional<String> receive(String fromUser) throws Exception {
         ClientChannels contact = getClientChannelsUser(fromUser);
         ChannelState receiveState = contact.receive();
 
@@ -170,8 +182,11 @@ public class BBClient {
         try {
             optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));
         }catch(Exception e){
-            board= server.reconnect();
-            optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));
+            server.invalidateStub();
+            throw e;
+            // TODO
+            /*board= server.reconnect();
+            optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));*/
         }
 
         if (optionalU.isEmpty()) {
@@ -238,8 +253,8 @@ public class BBClient {
     }
 
 
-    void run() throws Exception{
-        String serverList = Config.env("SERVERS", "localhost:1099");
+    static void run() throws Exception{
+        String serverList = Config.env("SERVERS", "localhost:1099,localhost:1100,localhost:1101");
         String mode = Config.env("MODE", "auto");
         installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
 
@@ -249,14 +264,14 @@ public class BBClient {
         BBClient client= new BBClient(serverList);
 
         switch(mode){
-            case "manual" -> interactive();
-            case "auto" -> automatic(Config.envInt("INTERVAL_MS",500));
+            case "manual" -> client.interactive();
+            case "auto" -> client.automatic(Config.envInt("INTERVAL_MS",500));
             default -> throw new IllegalStateException("Ongekende mode: " + mode);
         }
 
     }
 
-    public void poll() throws GeneralSecurityException, RemoteException {
+    public void poll() throws Exception {
         try{
             for (String fromUser : contactNames()) {
                 readAndPrint(fromUser);
@@ -267,12 +282,12 @@ public class BBClient {
         }
     }
 
-    private synchronized void readAndPrint(String fromUser) throws GeneralSecurityException, RemoteException {
+    private synchronized void readAndPrint(String fromUser) throws Exception {
         Optional<String> message = receive(fromUser);
         message.ifPresent(s -> System.out.println(fromUser + " : " + s));
     }
 
-    private void interactive() throws IOException, GeneralSecurityException {
+    private void interactive() throws Exception {
         System.out.println("commands: /send <message> <toUser> | /read <fromUser> | quit");
         BufferedReader input= new BufferedReader(new InputStreamReader(System.in));
 
@@ -298,7 +313,7 @@ public class BBClient {
         }
     }
 
-    private void automatic(int intervalMs) throws GeneralSecurityException, RemoteException, InterruptedException {
+    private void automatic(int intervalMs) throws Exception {
 
         int idxReceiver= 0;
         long number=0;

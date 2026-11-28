@@ -21,4 +21,6 @@ public interface BulletinBoard extends Remote {
 
 
     int getCellCount() throws RemoteException;
+
+    int partition() throws RemoteException;
 }

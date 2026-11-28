@@ -9,7 +9,7 @@ public class Main {
                 String name = Config.require("CLIENT_NAME");
                 Path contacts = Path.of(Config.require("CONTACTS_DIR"));
                 BBClient.installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
-                BBClient client = new BBClient(name, Config.env("SERVERS", "localhost:1099"));
+                BBClient client = new BBClient(Config.env("SERVERS", "localhost:1099"));
 
                 BBClient.run();
 

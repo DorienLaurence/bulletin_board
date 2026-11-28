@@ -56,6 +56,7 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
         return cellAt(index).peek(wantedTag).orElse(null);
     }
 
+    @Override
     public boolean ack(int index, UUID messageId, byte[] ackSecret) {
         Objects.requireNonNull(messageId, "messageId mag niet null zijn");
         Objects.requireNonNull(ackSecret, "ackSecret mag niet null zijn");
@@ -65,6 +66,17 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
         return cellAt(index).ack(messageId, Tags.fromToken(ackSecret));
     }
 
+    @Override
+    public int partition() {
+        return partition;
+    }
+
+    private void checkOwner(int cell) throws WrongPartitionException {
+        int owner = Math.floorMod(cell, partitions); // FIXME: cell // partitions geeft de juiste partition, niet de floorMod
+        if (owner != partition) {
+            throw new WrongPartitionException(cell, owner, partition);
+        }
+    }
 
     private BBServer.Cell cellAt(int index) {
         if (index < 0 || Math.floorMod(index, partitions) != partition) {
@@ -92,19 +104,20 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
 
     static void run() throws Exception {
-        int partition= Integer.parseInt(System.getenv("PARTITION"));
+        //int partition= Integer.parseInt(System.getenv("PARTITION"));
+        int partition = Integer.parseInt(Config.require("PARTITION"));
         int partitions = Config.envInt("PARTITIONS", 3);
         int registryPort = Config.envInt("REGISTRY_PORT", 1099);
         if (partition < 0 || partition >= partitions) {
             throw new IllegalArgumentException("PARTITION must be in [0, " + partitions + ")");
         }
+
         instance = new BBServer(Config.envInt("CELLCOUNT", 20),partition, partitions);
         registry = LocateRegistry.createRegistry(registryPort);
 
         int stubPort= Config.envInt("EXPORT_PORT", 0);
+
         BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
-
-
         registry.rebind(BINDING, stub);
 
         while (true) {
