@@ -46,6 +46,7 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
             throw new IllegalArgumentException("Een SHA-256-tag/bevestiging moet 32 bytes bevatten");
         }
         // Kopieer arrays: de aanroeper mag opgeslagen gegevens niet achteraf wijzigen.
+        System.out.println("Plaats message op: "+ index);
         cellAt(index).add(new BBServer.Entry(value.clone(), tag.clone() ,ackHash.clone()));
     }
 
@@ -53,6 +54,7 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
     @Override
     public PeekedMessage get(int index, byte[] token) {
+        System.out.println("Haal message op: "+ index);
         byte[] wantedTag = Tags.fromToken(token);
         return cellAt(index).peek(wantedTag).orElse(null);
     }

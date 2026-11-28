@@ -139,6 +139,7 @@ public class BBClient {
         //encrypteer
         byte[] encrypted =MessageCipher.encrypt(secretKeySend,combined, random);
 
+        System.out.println("Send message on index: "+ indexSend);
         //plaats op board en hash token & bevestiging
         try{
             board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
@@ -153,8 +154,6 @@ public class BBClient {
 
         sendState= new ChannelState(secretKeySend, nextIdx, nextToken);
         contacts.put(sendToUser, new ClientChannels(sendState, contact.receive()));
-
-        write(message);
 
     }
 
@@ -282,7 +281,7 @@ public class BBClient {
     }
 
     private void interactive(Path contactsDirectory) throws IOException, GeneralSecurityException {
-        System.out.println("commands: /send <message> <toUser> | /read <fromUser> |  /add <contact>  | quit");
+        System.out.println("commands: /send <toUser> <message> | /read <fromUser> |  /add <contact>  | quit");
         BufferedReader input= new BufferedReader(new InputStreamReader(System.in));
 
         while(true){
@@ -299,7 +298,7 @@ public class BBClient {
                 } else if(w[0].equals("/read") && w.length == 2) {
                     readAndPrint(w[1]);
                 } else if(w[0].equals("/send") && w.length == 3) {
-                    send(w[1], w[2]);
+                    send(w[2], w[1]);
                 } else if (w[0].equals("/add") && w.length == 2) {
                     String user = w[1];
                     ChannelFiles.validateName(user);
