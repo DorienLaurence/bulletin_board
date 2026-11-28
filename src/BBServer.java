@@ -6,7 +6,7 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 
-public class BBServer extends UnicastRemoteObject implements BulletinBoard {
+public class BBServer implements BulletinBoard {
 
     static final String BINDING= "BulletinBoardService";
     private static Registry registry;
@@ -36,7 +36,7 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
     }
 
     @Override
-    public  void add(int index, byte[] value, byte[] tag, byte[] ackHash) {
+    public  void add(int index, byte[] value, byte[] tag, byte[] ackHash) throws WrongPartitionException {
         Objects.requireNonNull(value, "value mag niet null zijn");
         Objects.requireNonNull(tag, "tag mag niet null zijn");
         Objects.requireNonNull(ackHash, "ackHash mag niet null zijn");
@@ -52,14 +52,14 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
 
     @Override
-    public PeekedMessage get(int index, byte[] token) {
+    public PeekedMessage get(int index, byte[] token) throws WrongPartitionException {
         byte[] wantedTag = Tags.fromToken(token);
         requests.incrementAndGet();
         return cellAt(index).peek(wantedTag).orElse(null);
     }
 
     @Override
-    public boolean ack(int index, UUID messageId, byte[] ackSecret) {
+    public boolean ack(int index, UUID messageId, byte[] ackSecret) throws WrongPartitionException {
         Objects.requireNonNull(messageId, "messageId mag niet null zijn");
         Objects.requireNonNull(ackSecret, "ackSecret mag niet null zijn");
         if (ackSecret.length != ackSecretLength) {
@@ -73,16 +73,10 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
         return partition;
     }
 
-    private void checkOwner(int cell) throws WrongPartitionException {
-        int owner = Math.floorMod(cell, partitions); // FIXME: cell // partitions geeft de juiste partition, niet de floorMod
-        if (owner != partition) {
-            throw new WrongPartitionException(cell, owner, partition);
-        }
-    }
 
-    private BBServer.Cell cellAt(int index) {
+    private BBServer.Cell cellAt(int index) throws WrongPartitionException {
         if (index < 0 || Math.floorMod(index, partitions) != partition) {
-            throw new IllegalArgumentException("Verkeerde partitie voor index " + index);
+            throw new WrongPartitionException(index, Math.floorMod(index, partitions), partition);
         }
         return cells.get(Math.floorDiv(index,partitions));
     }
