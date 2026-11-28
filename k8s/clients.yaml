@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bulletinboard-client
+spec:
+  replicas: 20
+  selector:
+    matchLabels:
+      app: bulletinboard-client
+  template:
+    metadata:
+      labels:
+        app: bulletinboard-client
+    spec:
+      containers:
+        - name: client
+          image: bulletinboard:1.0
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: bulletinboard-clients
+          env:
+            - name: ROLE
+              value: client
+            - name: MODE
+              value: auto
+            - name: JAVA_TOOL_OPTIONS
+              value: -Xmx64m

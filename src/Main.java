@@ -2,18 +2,10 @@ import java.nio.file.Path;
 
 public class Main {
     public static void main(String[] args) throws Exception {
-        String role = args[0];
+        String role = Config.env("ROLE", "server");
         switch (role) {
             case "server" -> BBServer.run();
-            case "client" ->{
-                String name = Config.require("CLIENT_NAME");
-                Path contacts = Path.of(Config.require("CONTACTS_DIR"));
-                BBClient.installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
-                BBClient client = new BBClient(name, Config.env("SERVERS", "localhost:1099"));
-
-                client.run(contacts);
-
-            }
+            case "client" -> BBClient.run();
             case "setup" -> {
                 if (args.length != 5) {
                     throw new IllegalArgumentException("Gebruik: Main setup <nieuwe map> <naam 1> <naam 2> <totaal cellen>");
