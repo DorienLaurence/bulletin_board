@@ -46,6 +46,7 @@ public class BBClient {
 
         BulletinBoard stub() throws Exception {
             if (stub == null) {
+                Log.info("LOOKUP registry=%s:%d", host, port);
                 Registry registry = LocateRegistry.getRegistry(host, port);
                 stub = (BulletinBoard) registry.lookup(BBServer.BINDING);
             }
@@ -256,12 +257,16 @@ public class BBClient {
     static void run() throws Exception{
         String serverList = Config.env("SERVERS", "localhost:1099,localhost:1100,localhost:1101");
         String mode = Config.env("MODE", "auto");
+        Log.info("mode=%s SERVERS=%s%s", mode, serverList,
+                System.getenv("SERVERS") == null ? " (default: SERVERS is not set)" : "");
         installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
 
+/*
         System.out.printf("[%s] Verbonden met het bord, modus %s%n", name, mode);
-            // TODO: aanpassen naar een ServerHandle als we met partitions werken
+*/
 
         BBClient client= new BBClient(serverList);
+        Log.info("connected to %d servers: %s", client.servers.size(), client.servers);
 
         switch(mode){
             case "manual" -> client.interactive();

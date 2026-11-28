@@ -46,6 +46,7 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
         }
         // Kopieer arrays: de aanroeper mag opgeslagen gegevens niet achteraf wijzigen.
         cellAt(index).add(new BBServer.Entry(value.clone(), tag.clone() ,ackHash.clone()));
+        requests.incrementAndGet();
     }
 
 
@@ -53,6 +54,7 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
     @Override
     public PeekedMessage get(int index, byte[] token) {
         byte[] wantedTag = Tags.fromToken(token);
+        requests.incrementAndGet();
         return cellAt(index).peek(wantedTag).orElse(null);
     }
 
@@ -120,9 +122,12 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
         BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
         registry.rebind(BINDING, stub);
 
+        Log.info("partition %d/%d ready, registry port %d", partition, partitions, registryPort);
+        Log.info("stub handed to clients: %s", stub);
+
         while (true) {
             Thread.sleep(10_000);
-            System.out.println("Server is alive");
+            Log.info("partition %d: %d requests served", partition, instance.requests.get());
         }
     }
 
