@@ -103,6 +103,8 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
         int stubPort= Config.envInt("EXPORT_PORT", 0);
         BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
+
+
         registry.rebind(BINDING, stub);
 
         while (true) {

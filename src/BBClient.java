@@ -8,6 +8,7 @@ import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.rmi.NotBoundException;
 import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
@@ -30,7 +31,7 @@ public class BBClient {
     static final class ServerHandle {
         final String host;
         final int port;
-        final BulletinBoard stub;
+        private BulletinBoard stub;
 
         ServerHandle(String hostPort) throws Exception {
             String[] parts = hostPort.trim().split(":");
@@ -40,8 +41,15 @@ public class BBClient {
             this.stub = (BulletinBoard) registry.lookup(BBServer.BINDING);
         }
 
-        BulletinBoard stub() {
+        BulletinBoard stub() throws RemoteException, NotBoundException {
             return stub;
+        }
+
+
+
+        BulletinBoard reconnect() throws RemoteException, NotBoundException {
+            Registry registry = LocateRegistry.getRegistry(host, port);
+            return stub = (BulletinBoard) registry.lookup(BBServer.BINDING);
         }
 
         @Override
@@ -96,14 +104,15 @@ public class BBClient {
     }
 
 
-    public synchronized void send(String message, String sendToUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException {
+    public synchronized void send(String message, String sendToUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException, NotBoundException {
         ClientChannels contact = getClientChannelsUser(sendToUser);
         ChannelState sendState = contact.send();
 
         SecretKey secretKeySend= sendState.key();
         int indexSend= sendState.index();
         byte[] tokenSend= sendState.token();
-        BulletinBoard board= servers.get(partitionOf(indexSend)).stub();
+        ServerHandle server= servers.get(partitionOf(indexSend));
+        BulletinBoard board = server.stub();
 
         SecureRandom random = new SecureRandom();
 
@@ -128,7 +137,13 @@ public class BBClient {
         byte[] encrypted =MessageCipher.encrypt(secretKeySend,combined, random);
 
         //plaats op board en hash token & bevestiging
-        board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
+        try{
+            board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
+        }
+        catch(Exception e){
+            board = server.reconnect();
+            board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
+        }
 
         // genereer nieuwe symmetrische key
         secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
@@ -140,16 +155,24 @@ public class BBClient {
 
     }
 
-    public synchronized Optional<String> receive(String fromUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException {
+    public synchronized Optional<String> receive(String fromUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException, NotBoundException {
         ClientChannels contact = getClientChannelsUser(fromUser);
         ChannelState receiveState = contact.receive();
 
         SecretKey secretKeyReceive= receiveState.key();
         int indexReceive= receiveState.index();
         byte[] tokenReceive= receiveState.token();
-        BulletinBoard board= servers.get(partitionOf(indexReceive)).stub();
+        ServerHandle server= servers.get(partitionOf(indexReceive));
+        BulletinBoard board = server.stub();
 
-        Optional<BulletinBoard.PeekedMessage> optionalU =  Optional.ofNullable(board.get(indexReceive, tokenReceive));
+        Optional<BulletinBoard.PeekedMessage> optionalU;
+
+        try {
+            optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));
+        }catch(Exception e){
+            board= server.reconnect();
+            optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));
+        }
 
         if (optionalU.isEmpty()) {
             return Optional.empty();
