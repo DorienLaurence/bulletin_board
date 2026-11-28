@@ -11,7 +11,14 @@ public class Main {
                 BBClient.installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
                 BBClient client = new BBClient(name, Config.env("SERVERS", "localhost:1099"));
 
-                BBClient.run();
+                client.run(contacts);
+
+            }
+            case "setup" -> {
+                if (args.length != 5) {
+                    throw new IllegalArgumentException("Gebruik: Main setup <nieuwe map> <naam 1> <naam 2> <totaal cellen>");
+                }
+                ChannelFiles.createPair(Path.of(args[1]), args[2], args[3], Integer.parseInt(args[4]));
 
             }
             default -> {

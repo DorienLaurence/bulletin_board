@@ -21,7 +21,8 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
 
     //OPMERKING: cellCount per server
-    private BBServer(int cellCount, int partition, int partitions) throws RemoteException {
+    private BBServer(int cellCount, int partition, int partitions, int stubport) throws RemoteException {
+        super(stubport);
         this.partition = partition;
         this.partitions = partitions;
         if (cellCount <= 0) {
@@ -93,19 +94,19 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
     static void run() throws Exception {
         int partition= Integer.parseInt(System.getenv("PARTITION"));
-        int partitions = Config.envInt("PARTITIONS", 3);
+        int partitions = Config.envInt("PARTITIONS", 1);
         int registryPort = Config.envInt("REGISTRY_PORT", 1099);
         if (partition < 0 || partition >= partitions) {
             throw new IllegalArgumentException("PARTITION must be in [0, " + partitions + ")");
         }
-        instance = new BBServer(Config.envInt("CELLCOUNT", 20),partition, partitions);
+        int stubPort= Config.envInt("EXPORT_PORT", 0);
+        instance = new BBServer(Config.envInt("CELLCOUNT", 20),partition, partitions, stubPort);
         registry = LocateRegistry.createRegistry(registryPort);
 
-        int stubPort= Config.envInt("EXPORT_PORT", 0);
-        BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
+//        BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
 
 
-        registry.rebind(BINDING, stub);
+        registry.rebind(BINDING, instance);
 
         while (true) {
             Thread.sleep(10_000);

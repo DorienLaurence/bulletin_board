@@ -8,6 +8,8 @@ import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.rmi.NotBoundException;
 import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
@@ -58,9 +60,9 @@ public class BBClient {
         }
     }
 
-    public BBClient(String serverList) throws Exception {
+    public BBClient(String name, String serverList) throws Exception {
         int cellsPerPartition=0;
-
+        this.name=name;
         for (String address: serverList.split(",")) {
             ServerHandle server = new ServerHandle(address);
             int localCells = server.stub().getCellCount();
@@ -75,6 +77,7 @@ public class BBClient {
     }
 
     public synchronized void addContact(String username, ClientChannels initial) {
+        ChannelFiles.validateName(username);
         if (username.isBlank() || username.chars().anyMatch(Character::isWhitespace) || username.contains("=")) {
             throw new IllegalArgumentException("Gebruik een contactnaam zonder spaties of gelijkteken.");
         }
@@ -238,18 +241,24 @@ public class BBClient {
     }
 
 
-    void run() throws Exception{
+    void run(Path contactsDirectory) throws Exception{
+        try (var files = Files.list(contactsDirectory)) {
+            for (Path file : files.filter(Files::isRegularFile).sorted().toList()) {
+                String filename = file.getFileName().toString();
+                if (filename.endsWith(".properties")) {
+                    String user = filename.substring(0, filename.length() - ".properties".length());
+                    addContact(user, ChannelFiles.load(file));
+                }
+            }
+        }
         String serverList = Config.env("SERVERS", "localhost:1099");
         String mode = Config.env("MODE", "auto");
-        installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
+//        installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
 
         System.out.printf("[%s] Verbonden met het bord, modus %s%n", name, mode);
-            // TODO: aanpassen naar een ServerHandle als we met partitions werken
-
-        BBClient client= new BBClient(serverList);
 
         switch(mode){
-            case "manual" -> interactive();
+            case "manual" -> interactive(contactsDirectory);
             case "auto" -> automatic(Config.envInt("INTERVAL_MS",500));
             default -> throw new IllegalStateException("Ongekende mode: " + mode);
         }
@@ -261,19 +270,19 @@ public class BBClient {
             for (String fromUser : contactNames()) {
                 readAndPrint(fromUser);
             }
-        }catch(GeneralSecurityException | RemoteException | RuntimeException failure){
+        }catch(GeneralSecurityException | RemoteException | RuntimeException | NotBoundException failure){
             System.err.printf("[%s] Automatische ontvangst gestopt: %s%n", name, failure);
             throw new IllegalStateException(failure);
         }
     }
 
-    private synchronized void readAndPrint(String fromUser) throws GeneralSecurityException, RemoteException {
+    private synchronized void readAndPrint(String fromUser) throws GeneralSecurityException, RemoteException, NotBoundException {
         Optional<String> message = receive(fromUser);
         message.ifPresent(s -> System.out.println(fromUser + " : " + s));
     }
 
-    private void interactive() throws IOException, GeneralSecurityException {
-        System.out.println("commands: /send <message> <toUser> | /read <fromUser> | quit");
+    private void interactive(Path contactsDirectory) throws IOException, GeneralSecurityException {
+        System.out.println("commands: /send <message> <toUser> | /read <fromUser> |  /add <contact>  | quit");
         BufferedReader input= new BufferedReader(new InputStreamReader(System.in));
 
         while(true){
@@ -285,10 +294,17 @@ public class BBClient {
             }
             String[] w = line.trim().split("\\s+", 3);
             try {
-                if (w[0].equals("/read") && w.length == 2) {
+                if (w[0].equals("/read") && w.length == 1) {
                     poll();
+                } else if(w[0].equals("/read") && w.length == 2) {
+                    readAndPrint(w[1]);
                 } else if(w[0].equals("/send") && w.length == 3) {
                     send(w[1], w[2]);
+                } else if (w[0].equals("/add") && w.length == 2) {
+                    String user = w[1];
+                    ChannelFiles.validateName(user);
+                    addContact(user, ChannelFiles.load(contactsDirectory.resolve(user + ".properties")));
+                    System.out.println("Contact toegevoegd: " + user);
                 } else if (!w[0].isEmpty()) {
                     System.out.println("commands: /send <message> <toUser> | /read <fromUser> | quit");
                 }
@@ -298,21 +314,22 @@ public class BBClient {
         }
     }
 
-    private void automatic(int intervalMs) throws GeneralSecurityException, RemoteException, InterruptedException {
-
+    private void automatic(int intervalMs) throws GeneralSecurityException, RemoteException, InterruptedException, NotBoundException {
+        if (intervalMs <= 0) {
+            throw new IllegalArgumentException("INTERVAL_MS moet positief zijn.");
+        }
         int idxReceiver= 0;
-        long number=0;
+        long number=1;
 
         while(true){
             List<String> recipients = contactNames();
             if(!recipients.isEmpty()){
-                String receiverUser= recipients.get(idxReceiver);
-                send("Automatisch bericht "+ number + " van " + name, receiverUser);
+                String receiver = recipients.get(idxReceiver % recipients.size());
+                send("Automatisch bericht "+ number + " van " + name, receiver);
                 poll();
                 idxReceiver= (idxReceiver+1)% recipients.size();
-
-                Thread.sleep(intervalMs);
             }
+            Thread.sleep(intervalMs);
 
         }
     }
