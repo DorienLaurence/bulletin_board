@@ -8,6 +8,8 @@ import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.rmi.NotBoundException;
 import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
@@ -57,6 +59,10 @@ public class BBClient {
             stub = null;
         }
 
+        BulletinBoard reconnect() throws RemoteException, NotBoundException {
+            Registry registry = LocateRegistry.getRegistry(host, port);
+            return stub = (BulletinBoard) registry.lookup(BBServer.BINDING);
+        }
 
         @Override
         public String toString() {
@@ -64,9 +70,9 @@ public class BBClient {
         }
     }
 
-    public BBClient(String serverList) throws Exception {
+    public BBClient(String name, String serverList) throws Exception {
         int cellsPerPartition=0;
-
+        this.name=name;
         for (String address: serverList.split(",")) {
             ServerHandle server = new ServerHandle(address);
             int localCells = server.stub().getCellCount();
@@ -81,6 +87,7 @@ public class BBClient {
     }
 
     public synchronized void addContact(String username, ClientChannels initial) {
+        ChannelFiles.validateName(username);
         if (username.isBlank() || username.chars().anyMatch(Character::isWhitespace) || username.contains("=")) {
             throw new IllegalArgumentException("Gebruik een contactnaam zonder spaties of gelijkteken.");
         }
@@ -97,7 +104,7 @@ public class BBClient {
         System.out.println(name+ ": "+ message);
     }
 
-    int partitionOf(int cell) { // TODO: check of correct
+    int partitionOf(int cell) {
         return Math.floorMod(cell, servers.size());
     }
 
@@ -143,6 +150,7 @@ public class BBClient {
         //encrypteer
         byte[] encrypted =MessageCipher.encrypt(secretKeySend,combined, random);
 
+        System.out.println("Send message on index: "+ indexSend);
         //plaats op board en hash token & bevestiging
         try{
             board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
@@ -163,8 +171,6 @@ public class BBClient {
 
         sendState= new ChannelState(secretKeySend, nextIdx, nextToken);
         contacts.put(sendToUser, new ClientChannels(sendState, contact.receive()));
-
-        write(message);
 
     }
 
@@ -254,22 +260,30 @@ public class BBClient {
     }
 
 
-    static void run() throws Exception{
+    void run(Path contactsDirectory) throws Exception{
+        try (var files = Files.list(contactsDirectory)) {
+            for (Path file : files.filter(Files::isRegularFile).sorted().toList()) {
+                String filename = file.getFileName().toString();
+                if (filename.endsWith(".properties")) {
+                    String user = filename.substring(0, filename.length() - ".properties".length());
+                    addContact(user, ChannelFiles.load(file));
+                }
+            }
+        }
         String serverList = Config.env("SERVERS", "localhost:1099,localhost:1100,localhost:1101");
         String mode = Config.env("MODE", "auto");
-        Log.info("mode=%s SERVERS=%s%s", mode, serverList,
+        String name = Config.require("CLIENT_NAME");
+        Log.info("name=%s mode=%s SERVERS=%s%s", name, mode, serverList,
                 System.getenv("SERVERS") == null ? " (default: SERVERS is not set)" : "");
-        installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
+        //installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
 
-/*
         System.out.printf("[%s] Verbonden met het bord, modus %s%n", name, mode);
-*/
 
-        BBClient client= new BBClient(serverList);
+        BBClient client= new BBClient(name, serverList);
         Log.info("connected to %d servers: %s", client.servers.size(), client.servers);
 
         switch(mode){
-            case "manual" -> client.interactive();
+            case "manual" -> client.interactive(contactsDirectory);
             case "auto" -> client.automatic(Config.envInt("INTERVAL_MS",500));
             default -> throw new IllegalStateException("Ongekende mode: " + mode);
         }
@@ -281,7 +295,7 @@ public class BBClient {
             for (String fromUser : contactNames()) {
                 readAndPrint(fromUser);
             }
-        }catch(GeneralSecurityException | RemoteException | RuntimeException failure){
+        }catch(GeneralSecurityException | RemoteException | RuntimeException | NotBoundException failure){
             System.err.printf("[%s] Automatische ontvangst gestopt: %s%n", name, failure);
             throw new IllegalStateException(failure);
         }
@@ -292,8 +306,8 @@ public class BBClient {
         message.ifPresent(s -> System.out.println(fromUser + " : " + s));
     }
 
-    private void interactive() throws Exception {
-        System.out.println("commands: /send <message> <toUser> | /read <fromUser> | quit");
+    private void interactive(Path contactsDirectory) throws Exception {
+        System.out.println("commands: /send <toUser> <message> | /read <fromUser> |  /add <contact>  | quit");
         BufferedReader input= new BufferedReader(new InputStreamReader(System.in));
 
         while(true){
@@ -305,10 +319,17 @@ public class BBClient {
             }
             String[] w = line.trim().split("\\s+", 3);
             try {
-                if (w[0].equals("/read") && w.length == 2) {
+                if (w[0].equals("/read") && w.length == 1) {
                     poll();
+                } else if(w[0].equals("/read") && w.length == 2) {
+                    readAndPrint(w[1]);
                 } else if(w[0].equals("/send") && w.length == 3) {
-                    send(w[1], w[2]);
+                    send(w[2], w[1]);
+                } else if (w[0].equals("/add") && w.length == 2) {
+                    String user = w[1];
+                    ChannelFiles.validateName(user);
+                    addContact(user, ChannelFiles.load(contactsDirectory.resolve(user + ".properties")));
+                    System.out.println("Contact toegevoegd: " + user);
                 } else if (!w[0].isEmpty()) {
                     System.out.println("commands: /send <message> <toUser> | /read <fromUser> | quit");
                 }
@@ -319,20 +340,21 @@ public class BBClient {
     }
 
     private void automatic(int intervalMs) throws Exception {
-
+        if (intervalMs <= 0) {
+            throw new IllegalArgumentException("INTERVAL_MS moet positief zijn.");
+        }
         int idxReceiver= 0;
-        long number=0;
+        long number=1;
 
         while(true){
             List<String> recipients = contactNames();
             if(!recipients.isEmpty()){
-                String receiverUser= recipients.get(idxReceiver);
-                send("Automatisch bericht "+ number + " van " + name, receiverUser);
+                String receiver = recipients.get(idxReceiver % recipients.size());
+                send("Automatisch bericht "+ number + " van " + name, receiver);
                 poll();
                 idxReceiver= (idxReceiver+1)% recipients.size();
-
-                Thread.sleep(intervalMs);
             }
+            Thread.sleep(intervalMs);
 
         }
     }

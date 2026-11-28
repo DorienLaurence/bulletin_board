@@ -21,7 +21,8 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
 
     //OPMERKING: cellCount per server
-    private BBServer(int cellCount, int partition, int partitions) throws RemoteException {
+    private BBServer(int cellCount, int partition, int partitions, int stubport) throws RemoteException {
+        super(stubport);
         this.partition = partition;
         this.partitions = partitions;
         if (cellCount <= 0) {
@@ -45,6 +46,7 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
             throw new IllegalArgumentException("Een SHA-256-tag/bevestiging moet 32 bytes bevatten");
         }
         // Kopieer arrays: de aanroeper mag opgeslagen gegevens niet achteraf wijzigen.
+        System.out.println("Plaats message op: "+ index);
         cellAt(index).add(new BBServer.Entry(value.clone(), tag.clone() ,ackHash.clone()));
         requests.incrementAndGet();
     }
@@ -53,6 +55,7 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
     @Override
     public PeekedMessage get(int index, byte[] token) {
+        System.out.println("Haal message op: "+ index);
         byte[] wantedTag = Tags.fromToken(token);
         requests.incrementAndGet();
         return cellAt(index).peek(wantedTag).orElse(null);
@@ -71,13 +74,6 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
     @Override
     public int partition() {
         return partition;
-    }
-
-    private void checkOwner(int cell) throws WrongPartitionException {
-        int owner = Math.floorMod(cell, partitions); // FIXME: cell // partitions geeft de juiste partition, niet de floorMod
-        if (owner != partition) {
-            throw new WrongPartitionException(cell, owner, partition);
-        }
     }
 
     private BBServer.Cell cellAt(int index) {
@@ -113,11 +109,9 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
         if (partition < 0 || partition >= partitions) {
             throw new IllegalArgumentException("PARTITION must be in [0, " + partitions + ")");
         }
-
-        instance = new BBServer(Config.envInt("CELLCOUNT", 20),partition, partitions);
-        registry = LocateRegistry.createRegistry(registryPort);
-
         int stubPort= Config.envInt("EXPORT_PORT", 0);
+        instance = new BBServer(Config.envInt("CELLCOUNT", 20),partition, partitions, stubPort);
+        registry = LocateRegistry.createRegistry(registryPort);
 
         BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
         registry.rebind(BINDING, stub);
