@@ -262,15 +262,7 @@ public class BBClient {
 
     static void run() throws Exception{
         Path contactsDirectory = Path.of(Config.require("CONTACTS_DIR"));
-        try (var files = Files.list(contactsDirectory)) {
-            for (Path file : files.filter(Files::isRegularFile).sorted().toList()) {
-                String filename = file.getFileName().toString();
-                if (filename.endsWith(".properties")) {
-                    String user = filename.substring(0, filename.length() - ".properties".length());
-                    addContact(user, ChannelFiles.load(file));
-                }
-            }
-        }
+
         String serverList = Config.env("SERVERS", "localhost:1099,localhost:1100,localhost:1101");
         String mode = Config.env("MODE", "auto");
         String name = Config.require("CLIENT_NAME");
@@ -282,6 +274,16 @@ public class BBClient {
 
         BBClient client= new BBClient(name, serverList);
         Log.info("connected to %d servers: %s", client.servers.size(), client.servers);
+
+        try (var files = Files.list(contactsDirectory)) {
+            for (Path file : files.filter(Files::isRegularFile).sorted().toList()) {
+                String filename = file.getFileName().toString();
+                if (filename.endsWith(".properties")) {
+                    String user = filename.substring(0, filename.length() - ".properties".length());
+                    addContact(user, ChannelFiles.load(file));
+                }
+            }
+        }
 
         switch(mode){
             case "manual" -> client.interactive(contactsDirectory);
