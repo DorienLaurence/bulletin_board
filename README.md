@@ -45,24 +45,60 @@ docker network create bbnet
 **Stap 2: Start een partitie op het netwerk.**
 
 ```bash
-docker run -d \
+docker docker run -d \
   --name p0 \
   --network bbnet \
   -e ROLE=server \
   -e PARTITION=0 \
-  -e PARTITIONS=1 \
   bulletinboard:1.0
 ```
 
-**Stap 3: Start een client.**
+Doe hetzelfde voor p1 en p2:
 
 ```bash
-docker run --rm \
+docker docker run -d \
+  --name p1 \
   --network bbnet \
-  -e ROLE=client \
-  -e MODE=auto \
-  -e SERVERS=p0:1099 \
+  -e ROLE=server \
+  -e PARTITION=1 \
   bulletinboard:1.0
+```
+
+```bash
+docker docker run -d \
+  --name p2 \
+  --network bbnet \
+  -e ROLE=server \
+  -e PARTITION=2 \
+  bulletinboard:1.0
+```
+
+**Stap 3: Start een interactieve client.**
+
+Een client Bob:
+```bash
+docker run --rm -it \
+ --network bbnet \
+ -v "$(pwd)/demo-kanalen/Bob:/contacts:ro" \
+ -e ROLE=client \
+ -e MODE=manual \
+ -e SERVERS=p0:1099,p1:1099,p2:1099  \
+ -e CONTACTS_DIR=/contacts \
+ -e CLIENT_NAME=Bob \
+ bulletinboard:1.0
+```
+
+En een client Alice:
+```bash
+docker run --rm -it \
+ --network bbnet \
+ -v "$(pwd)/demo-kanalen/Alice:/contacts:ro" \
+ -e ROLE=client \
+ -e MODE=manual \
+ -e SERVERS=p0:1099,p1:1099,p2:1099  \
+ -e CONTACTS_DIR=/contacts \
+ -e CLIENT_NAME=Alice \
+ bulletinboard:1.0
 ```
 
 **Stap 4: Verwijder de partitie `p0`.**
