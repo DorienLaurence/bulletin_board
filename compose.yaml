@@ -1,0 +1,55 @@
+services:
+
+  # ---- servers: one service per partition ---------------------------------
+  p0:
+    image: bulletinboard:1.0
+    environment:
+      ROLE: server
+      PARTITION: "0"
+      PARTITIONS: "3"
+      REGISTRY_PORT: "1099"
+      EXPORT_PORT: "2099"
+      JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p0
+
+  p1:
+    image: bulletinboard:1.0
+    environment:
+      ROLE: server
+      PARTITION: "1"
+      PARTITIONS: "3"
+      REGISTRY_PORT: "1099"
+      EXPORT_PORT: "2099"
+      JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p1
+
+  p2:
+    image: bulletinboard:1.0
+    environment:
+      ROLE: server
+      PARTITION: "2"
+      PARTITIONS: "3"
+      REGISTRY_PORT: "1099"
+      EXPORT_PORT: "2099"
+      JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p2
+
+# ---- automated clients: one service, scaled with --scale client=N ----------
+  client:
+    image: bulletinboard:1.0
+    depends_on: [p0, p1, p2]
+    restart: on-failure
+    environment:
+      ROLE: client
+      MODE: auto
+      SERVERS: p0:1099,p1:1099,p2:1099
+      JAVA_TOOL_OPTIONS: -Xmx64m
+
+  # ---- manual client: not started by "up", only by "docker compose run" ------
+  manual:
+    image: bulletinboard:1.0
+    profiles: [tools]
+    depends_on: [p0, p1, p2]
+    stdin_open: true
+    tty: true
+    environment:
+      ROLE: client
+      MODE: interactive
+      SERVERS: p0:1099,p1:1099,p2:1099
