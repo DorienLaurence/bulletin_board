@@ -67,8 +67,10 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
 
     private BBServer.Cell cellAt(int index) {
-        // gebruik van //: index// aantalservers
-        return cells.get(index,cells.size());
+        if (index < 0 || Math.floorMod(index, partitions) != partition) {
+            throw new IllegalArgumentException("Verkeerde partitie voor index " + index);
+        }
+        return cells.get(Math.floorDiv(index,partitions));
     }
 
     public int getCellCount() {

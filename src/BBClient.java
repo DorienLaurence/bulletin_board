@@ -22,7 +22,7 @@ public class BBClient {
     private final int tokenLength= 32;
     private final int saltLength=32;
     private final List<ServerHandle> servers= new ArrayList<>();
-    private HashMap<String,ClientChannels> contacts= new HashMap<>();
+    private final HashMap<String,ClientChannels> contacts= new HashMap<>();
     private final int totalCells;
 
 
@@ -30,13 +30,12 @@ public class BBClient {
     static final class ServerHandle {
         final String host;
         final int port;
-        private BulletinBoard stub;
+        final BulletinBoard stub;
 
         ServerHandle(String hostPort) throws Exception {
             String[] parts = hostPort.trim().split(":");
             this.host = parts[0];
             this.port = Integer.parseInt(parts[1]);
-            // NOTE: the stub is looked up once, here, and then used forever.
             Registry registry = LocateRegistry.getRegistry(host, port);
             this.stub = (BulletinBoard) registry.lookup(BBServer.BINDING);
         }
@@ -71,8 +70,9 @@ public class BBClient {
         if (username.isBlank() || username.chars().anyMatch(Character::isWhitespace) || username.contains("=")) {
             throw new IllegalArgumentException("Gebruik een contactnaam zonder spaties of gelijkteken.");
         }
+        Objects.checkIndex(initial.send().index(), totalCells);
+        Objects.checkIndex(initial.receive().index(), totalCells);
 
-        //TODO: zorgen dat geen foutmelding opgooid en recovered
         if (contacts.putIfAbsent(username, initial) != null) {
             throw new IllegalArgumentException("Contact bestaat al: " + username);
         }
@@ -108,7 +108,7 @@ public class BBClient {
         SecureRandom random = new SecureRandom();
 
         // genereer random volgende index
-        int nextIdx = random.nextInt(board.getCellCount());
+        int nextIdx = random.nextInt(totalCells);
         // genereer random volgende token
         byte[] nextToken = new byte[tokenLength];
         random.nextBytes(nextToken);
@@ -132,7 +132,10 @@ public class BBClient {
 
         // genereer nieuwe symmetrische key
         secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
+
         sendState= new ChannelState(secretKeySend, nextIdx, nextToken);
+        contacts.put(sendToUser, new ClientChannels(sendState, contact.receive()));
+
         write(message);
 
     }
@@ -177,17 +180,31 @@ public class BBClient {
 
         secretKeyReceive = KeyDerivation.deriveKey(secretKeyReceive, messagePacket.salt());
         receiveState= new ChannelState(secretKeyReceive, nextIdx, nextToken);
+        contacts.put(fromUser, new ClientChannels(contact.send(), receiveState));
+
         return Optional.of(message);
 
     }
 
-    private static void installConnectTimeout(int timeoutMs) throws IOException {
+    static void installConnectTimeout(int timeoutMs) throws IOException {
+        if (timeoutMs <= 0) {
+            throw new IllegalArgumentException("CONNECT_TIMEOUT_MS moet positief zijn.");
+        }
         RMISocketFactory.setSocketFactory(new RMISocketFactory() {
             @Override
             public Socket createSocket(String host, int port) throws IOException {
                 Socket socket = new Socket();
-                socket.connect(new InetSocketAddress(host, port), timeoutMs);
-                return socket;
+                try {
+                    socket.connect(new InetSocketAddress(host, port), timeoutMs);
+                    return socket;
+                } catch (IOException failure) {
+                    try {
+                        socket.close();
+                    } catch (IOException closeFailure) {
+                        failure.addSuppressed(closeFailure);
+                    }
+                    throw failure;
+                }
             }
 
             @Override
@@ -197,6 +214,7 @@ public class BBClient {
         });
     }
 
+
     void run() throws Exception{
         String serverList = Config.env("SERVERS", "localhost:1099");
         String mode = Config.env("MODE", "auto");
@@ -204,10 +222,8 @@ public class BBClient {
 
         System.out.printf("[%s] Verbonden met het bord, modus %s%n", name, mode);
             // TODO: aanpassen naar een ServerHandle als we met partitions werken
-            // TODO: client attributes configureren via environment vairables
 
         BBClient client= new BBClient(serverList);
-
 
         switch(mode){
             case "manual" -> interactive();
@@ -217,24 +233,20 @@ public class BBClient {
 
     }
 
-
-    /** OPMERKING: momenteel crasht systeem als er een Exception wordt opgegooid -> vermijden dus catch aanpassen **/
-    public void poll(String fromUser) throws GeneralSecurityException, RemoteException {
+    public void poll() throws GeneralSecurityException, RemoteException {
         try{
-            readAndPrint(false,fromUser);
+            for (String fromUser : contactNames()) {
+                readAndPrint(fromUser);
+            }
         }catch(GeneralSecurityException | RemoteException | RuntimeException failure){
             System.err.printf("[%s] Automatische ontvangst gestopt: %s%n", name, failure);
             throw new IllegalStateException(failure);
         }
     }
 
-    private synchronized void readAndPrint(boolean reportEmpty, String fromUser) throws GeneralSecurityException, RemoteException {
+    private synchronized void readAndPrint(String fromUser) throws GeneralSecurityException, RemoteException {
         Optional<String> message = receive(fromUser);
-        if (message.isPresent()) {
-            System.out.printf("[%s] Ontvangen: %s%n", name, message.get());
-        } else if (reportEmpty) {
-            System.out.printf("[%s] Geen nieuw bericht.%n", name);
-        }
+        message.ifPresent(s -> System.out.println(fromUser + " : " + s));
     }
 
     private void interactive() throws IOException, GeneralSecurityException {
@@ -251,7 +263,7 @@ public class BBClient {
             String[] w = line.trim().split("\\s+", 3);
             try {
                 if (w[0].equals("/read") && w.length == 2) {
-                    readAndPrint(true, w[1]); //TODO: verander naar poll
+                    poll();
                 } else if(w[0].equals("/send") && w.length == 3) {
                     send(w[1], w[2]);
                 } else if (!w[0].isEmpty()) {
@@ -263,7 +275,6 @@ public class BBClient {
         }
     }
 
-    //TODO: moet aangepast worden
     private void automatic(int intervalMs) throws GeneralSecurityException, RemoteException, InterruptedException {
 
         int idxReceiver= 0;
@@ -274,12 +285,9 @@ public class BBClient {
             if(!recipients.isEmpty()){
                 String receiverUser= recipients.get(idxReceiver);
                 send("Automatisch bericht "+ number + " van " + name, receiverUser);
-
+                poll();
                 idxReceiver= (idxReceiver+1)% recipients.size();
 
-                for (String fromUser : contactNames()) {
-                    poll(fromUser);
-                }
                 Thread.sleep(intervalMs);
             }
 
@@ -291,9 +299,6 @@ public class BBClient {
         return List.copyOf(contacts.keySet());
     }
 
-    // TODO: maak auto(), manual()... clients
-    // Test client door een send (geen receive want test voor slechts 1 client)
-    // NOG GEEN INTERACTIE TUSSEN CLIENTS MOGELIJK!!
 
 }
 
