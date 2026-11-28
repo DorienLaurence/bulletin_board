@@ -27,8 +27,8 @@ public class BBClient {
 
     private final List<ServerHandle> servers= new ArrayList<>();
 
-    private final HashMap<String,ClientChannels> contacts= new HashMap<>();
-    private final int totalCells;
+    private static final HashMap<String,ClientChannels> contacts= new HashMap<>();
+    private static int totalCells = 20;
 
 
     record ClientChannels(ChannelState send, ChannelState receive){ }
@@ -86,7 +86,7 @@ public class BBClient {
         this.totalCells = cellsPerPartition * servers.size();
     }
 
-    public synchronized void addContact(String username, ClientChannels initial) {
+    public static synchronized void addContact(String username, ClientChannels initial) {
         ChannelFiles.validateName(username);
         if (username.isBlank() || username.chars().anyMatch(Character::isWhitespace) || username.contains("=")) {
             throw new IllegalArgumentException("Gebruik een contactnaam zonder spaties of gelijkteken.");
@@ -260,7 +260,8 @@ public class BBClient {
     }
 
 
-    void run(Path contactsDirectory) throws Exception{
+    static void run() throws Exception{
+        Path contactsDirectory = Path.of(Config.require("CONTACTS_DIR"));
         try (var files = Files.list(contactsDirectory)) {
             for (Path file : files.filter(Files::isRegularFile).sorted().toList()) {
                 String filename = file.getFileName().toString();

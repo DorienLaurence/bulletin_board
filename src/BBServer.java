@@ -22,7 +22,6 @@ public class BBServer implements BulletinBoard {
 
     //OPMERKING: cellCount per server
     private BBServer(int cellCount, int partition, int partitions, int stubport) throws RemoteException {
-        super(stubport);
         this.partition = partition;
         this.partitions = partitions;
         if (cellCount <= 0) {
