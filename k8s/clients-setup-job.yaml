@@ -1,0 +1,48 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bulletinboard-clients-setup
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: ds-bb-worker
+      containers:
+        - name: setup
+          image: bulletinboard:1.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ROLE
+              value: "setup"
+          args:
+            - "/data/demo-kanalen"
+            - "100" # totaal aantal cellen over alle servers
+            - "bulletinboard-client-0"
+            - "bulletinboard-client-1"
+            - "bulletinboard-client-2"
+            - "bulletinboard-client-3"
+            - "bulletinboard-client-4"
+            - "bulletinboard-client-5"
+            - "bulletinboard-client-6"
+            - "bulletinboard-client-7"
+            - "bulletinboard-client-8"
+            - "bulletinboard-client-9"
+            - "bulletinboard-client-10"
+            - "bulletinboard-client-11"
+            - "bulletinboard-client-12"
+            - "bulletinboard-client-13"
+            - "bulletinboard-client-14"
+            - "bulletinboard-client-15"
+            - "bulletinboard-client-16"
+            - "bulletinboard-client-17"
+            - "bulletinboard-client-18"
+            - "bulletinboard-client-19"
+          volumeMounts:
+            - mountPath: /data
+              name: clients-data
+      volumes:
+        - name: clients-data
+          persistentVolumeClaim:
+            claimName: bulletinboard-clients-data

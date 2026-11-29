@@ -1,28 +1,67 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: bulletinboard-clients
+spec:
+  clusterIP: None
+  selector:
+    app: bulletinboard-client
+---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: bulletinboard-client
 spec:
+  serviceName: bulletinboard-clients
   replicas: 20
+  podManagementPolicy: Parallel
+
   selector:
     matchLabels:
       app: bulletinboard-client
+
   template:
     metadata:
       labels:
         app: bulletinboard-client
     spec:
+      nodeSelector:
+        kubernetes.io/hostname: ds-bb-worker
+
       containers:
         - name: client
           image: bulletinboard:1.0
           imagePullPolicy: IfNotPresent
+
           envFrom:
             - configMapRef:
                 name: bulletinboard-clients
+
           env:
             - name: ROLE
-              value: client
+              value: "client"
             - name: MODE
               value: auto
+            - name: CONTACTS_DIR
+              value: "/contacts"
+            - name: CLIENT_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: JAVA_TOOL_OPTIONS
-              value: -Xmx64m
+              value: "-Xmx64m"
+
+          volumeMounts:
+            - mountPath: /contacts
+              name: clients-data
+              subPathExpr: demo-kanalen/$(POD_NAME)
+              readOnly: false
+      volumes:
+        - name: clients-data
+          persistentVolumeClaim:
+            claimName: bulletinboard-clients-data
+

@@ -28,7 +28,7 @@ public class BBClient {
     private final List<ServerHandle> servers= new ArrayList<>();
 
     private static final HashMap<String,ClientChannels> contacts= new HashMap<>();
-    private static int totalCells = 20;
+    private static int totalCells = 60;
 
 
     record ClientChannels(ChannelState send, ChannelState receive){ }

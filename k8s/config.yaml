@@ -4,3 +4,5 @@ metadata:
   name: bulletinboard-clients
 data:
   SERVERS: "bulletinboard-0.bulletinboard.default.svc.cluster.local:1099,bulletinboard-1.bulletinboard.default.svc.cluster.local:1099,bulletinboard-2.bulletinboard.default.svc.cluster.local:1099"
+  INTERVAL_MS: "1000"
+  CONNECT_TIMEOUT_MS: "5000"
