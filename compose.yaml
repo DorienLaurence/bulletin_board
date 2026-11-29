@@ -1,0 +1,267 @@
+services:
+
+  # ---- servers: one service per partition ---------------------------------
+  p0:
+    image: bulletinboard:1.0
+    environment:
+      ROLE: server
+      PARTITION: "0"
+      PARTITIONS: "3"
+      REGISTRY_PORT: "1099"
+      EXPORT_PORT: "2099"
+      JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p0
+
+  p1:
+    image: bulletinboard:1.0
+    environment:
+      ROLE: server
+      PARTITION: "1"
+      PARTITIONS: "3"
+      REGISTRY_PORT: "1099"
+      EXPORT_PORT: "2099"
+      JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p1
+
+  p2:
+    image: bulletinboard:1.0
+    environment:
+      ROLE: server
+      PARTITION: "2"
+      PARTITIONS: "3"
+      REGISTRY_PORT: "1099"
+      EXPORT_PORT: "2099"
+      JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p2
+
+  # ---- setup ----------
+  clients-setup:
+    image: bulletinboard:1.0
+    environment:
+      ROLE: setup
+    command:
+      - "/data/demo-kanalen"
+      - "60"
+      - "bulletinboard-client-0"
+      - "bulletinboard-client-1"
+      - "bulletinboard-client-2"
+      - "bulletinboard-client-3"
+      - "bulletinboard-client-4"
+      - "bulletinboard-client-5"
+      - "bulletinboard-client-6"
+      - "bulletinboard-client-7"
+      - "bulletinboard-client-8"
+      - "bulletinboard-client-9"
+      - "bulletinboard-client-10"
+      - "bulletinboard-client-11"
+      - "bulletinboard-client-12"
+      - "bulletinboard-client-13"
+      - "bulletinboard-client-14"
+      - "bulletinboard-client-15"
+      - "bulletinboard-client-16"
+      - "bulletinboard-client-17"
+      - "bulletinboard-client-18"
+      - "bulletinboard-client-19"
+    volumes:
+      - clients-data:/data
+    restart: "no"
+
+  # ---- common client configuration ----
+  x-client-template: &client-template
+    image: bulletinboard:1.0
+    environment: &client-environment
+      ROLE: client
+      MODE: auto
+      SERVERS: p0:1099,p1:1099,p2:1099
+      INTERVAL_MS: "1000"
+      CONNECT_TIMEOUT_MS: "5000"
+      JAVA_TOOL_OPTIONS: "-Xmx64m"
+    volumes:
+      - clients-data:/data
+    depends_on:
+      clients-setup:
+        condition: service_completed_successfully
+      p0:
+        condition: service_started
+      p1:
+        condition: service_started
+      p2:
+        condition: service_started
+
+  # ---- 20 auto clients ----
+
+  bulletinboard-client-0:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-0
+      POD_NAME: bulletinboard-client-0
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-0
+
+  bulletinboard-client-1:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-1
+      POD_NAME: bulletinboard-client-1
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-1
+
+  bulletinboard-client-2:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-2
+      POD_NAME: bulletinboard-client-2
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-2
+
+  bulletinboard-client-3:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-3
+      POD_NAME: bulletinboard-client-3
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-3
+
+  bulletinboard-client-4:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-4
+      POD_NAME: bulletinboard-client-4
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-4
+
+  bulletinboard-client-5:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-5
+      POD_NAME: bulletinboard-client-5
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-5
+
+  bulletinboard-client-6:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-6
+      POD_NAME: bulletinboard-client-6
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-6
+
+  bulletinboard-client-7:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-7
+      POD_NAME: bulletinboard-client-7
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-7
+
+  bulletinboard-client-8:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-8
+      POD_NAME: bulletinboard-client-8
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-8
+
+  bulletinboard-client-9:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-9
+      POD_NAME: bulletinboard-client-9
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-9
+
+  bulletinboard-client-10:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-10
+      POD_NAME: bulletinboard-client-10
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-10
+
+  bulletinboard-client-11:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-11
+      POD_NAME: bulletinboard-client-11
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-11
+
+  bulletinboard-client-12:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-12
+      POD_NAME: bulletinboard-client-12
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-12
+
+  bulletinboard-client-13:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-13
+      POD_NAME: bulletinboard-client-13
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-13
+
+  bulletinboard-client-14:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-14
+      POD_NAME: bulletinboard-client-14
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-14
+
+  bulletinboard-client-15:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-15
+      POD_NAME: bulletinboard-client-15
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-15
+
+  bulletinboard-client-16:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-16
+      POD_NAME: bulletinboard-client-16
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-16
+
+  bulletinboard-client-17:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-17
+      POD_NAME: bulletinboard-client-17
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-17
+
+  bulletinboard-client-18:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-18
+      POD_NAME: bulletinboard-client-18
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-18
+
+  bulletinboard-client-19:
+    <<: *client-template
+    environment:
+      <<: *client-environment
+      CLIENT_NAME: bulletinboard-client-19
+      POD_NAME: bulletinboard-client-19
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-19
+
+
+  # ---- manual client: not started by "up", only by "docker compose run" ------
+  manual:
+    image: bulletinboard:1.0
+    profiles: [tools]
+    depends_on: [p0, p1, p2]
+    stdin_open: true
+    tty: true
+    environment:
+      ROLE: client
+      MODE: interactive
+      SERVERS: p0:1099,p1:1099,p2:1099
+
+# ---- persistent storage ----
+
+volumes:
+  clients-data:
+    driver: local

@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: manual
+spec:
+  restartPolicy: Never
+  containers:
+    - name: client
+      image: bulletinboard:1.0
+      imagePullPolicy: IfNotPresent
+      stdin: true
+      tty: true
+      envFrom:
+        - configMapRef:
+            name: bulletinboard-clients
+      env:
+        - name: ROLE
+          value: client
+        - name: MODE
+          value: interactive
