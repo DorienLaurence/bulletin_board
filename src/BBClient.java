@@ -288,6 +288,8 @@ public class BBClient {
         switch(mode){
             case "manual" -> client.interactive(contactsDirectory);
             case "auto" -> client.automatic(Config.envInt("INTERVAL_MS",500));
+            case "send" -> client.autoSend(Config.envInt("INTERVAL_MS",1_000));
+            case "read" -> client.autoRead(Config.envInt("INTERVAL_MS",1_000));
             default -> throw new IllegalStateException("Ongekende mode: " + mode);
         }
 
@@ -300,6 +302,7 @@ public class BBClient {
             }
         }catch(GeneralSecurityException | RemoteException | RuntimeException | NotBoundException failure){
             System.err.printf("[%s] Automatische ontvangst gestopt: %s%n", name, failure);
+            Log.info("[%s] Automatische ontvangst gestopt: %s%n", name, failure);
             throw new IllegalStateException(failure);
         }
     }
@@ -354,11 +357,48 @@ public class BBClient {
             if(!recipients.isEmpty()){
                 String receiver = recipients.get(idxReceiver % recipients.size());
                 send("Automatisch bericht "+ number + " van " + name, receiver);
+                number++;
                 poll();
                 idxReceiver= (idxReceiver+1)% recipients.size();
+                System.out.println("\n");
             }
             Thread.sleep(intervalMs);
 
+        }
+    }
+
+    private void autoRead(int intervalsMs) throws Exception {
+        if (intervalsMs <= 0) {
+            throw new IllegalArgumentException("INTERVALS_MS moet positief zijn.");
+        }
+        int idxReceiver= 0;
+        long number=1;
+        while(true){
+            List<String> recipients = contactNames();
+            if(!recipients.isEmpty()){
+                poll();
+                Log.info("Read message %d", number);
+                number++;
+            }
+            Thread.sleep(intervalsMs);
+        }
+    }
+
+    private void autoSend(int intervalsMs) throws Exception {
+        if (intervalsMs <= 0) {
+            throw new IllegalArgumentException("INTERVALS_MS moet positief zijn.");
+        }
+        int idxReceiver= 0;
+        long number=1;
+        while(true){
+            List<String> recipients = contactNames();
+            if(!recipients.isEmpty()){
+                String receiver = recipients.get(idxReceiver % recipients.size());
+                send("Automatisch bericht "+ number + " van " + name, receiver);
+                number++;
+                idxReceiver= (idxReceiver+1)% recipients.size();
+            }
+            Thread.sleep(intervalsMs);
         }
     }
 

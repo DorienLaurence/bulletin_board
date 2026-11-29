@@ -108,15 +108,42 @@ docker run --rm \
  --network bbnet \
  -v "$(pwd)/demo-kanalen/Alice:/contacts:ro" \
  -e ROLE=client \
- -e MODE=manual \
+ -e MODE=auto \
  -e SERVERS=p0:1099,p1:1099,p2:1099  \
  -e CONTACTS_DIR=/contacts \
  -e CLIENT_NAME=Alice \
  bulletinboard:1.0
 ```
 
+**Stap 5: Start een automatische read client.**
 
-**Stap 5: Verwijder de partitie `p0`.**
+```bash
+docker run --rm \
+ --network bbnet \
+ -v "$(pwd)/demo-kanalen/Bob:/contacts:ro" \
+ -e ROLE=client \
+ -e MODE=read \
+ -e SERVERS=p0:1099,p1:1099,p2:1099  \
+ -e CONTACTS_DIR=/contacts \
+ -e CLIENT_NAME=Bob \
+ bulletinboard:1.0
+```
+
+**Stap 6: Start een automatische send client.**
+
+```bash
+docker run --rm \
+ --network bbnet \
+ -v "$(pwd)/demo-kanalen/Alice:/contacts:ro" \
+ -e ROLE=client \
+ -e MODE=send \
+ -e SERVERS=p0:1099,p1:1099,p2:1099  \
+ -e CONTACTS_DIR=/contacts \
+ -e CLIENT_NAME=Alice \
+ bulletinboard:1.0
+```
+
+**Stap 7: Verwijder de partitie `p0`.**
 
 ```bash
 docker rm -f p0
