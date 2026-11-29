@@ -11,14 +11,16 @@ public interface BulletinBoard extends Remote {
 
     record PeekedMessage(UUID id, byte[] message) implements Serializable { }
 
-    void add(int index, byte[] value, byte[] tag, byte[] ackHash)throws RemoteException;
+    void add(int index, byte[] value, byte[] tag, byte[] ackHash)throws RemoteException, WrongPartitionException;
 
     /** Geeft het oudste bericht voor het token terug of null. -> entry wordt niet verwijderd */
-    PeekedMessage get(int index, byte[] token)throws RemoteException;
+    PeekedMessage get(int index, byte[] token)throws RemoteException, WrongPartitionException;
 
     /** Verwijdert het bericht als het ID en het bevestigingsgeheim overeenkomen. */
-    boolean ack(int index, UUID messageId, byte[] ackSecret)throws RemoteException;
+    boolean ack(int index, UUID messageId, byte[] ackSecret) throws RemoteException, WrongPartitionException;
 
 
     int getCellCount() throws RemoteException;
+
+    int partition() throws RemoteException;
 }

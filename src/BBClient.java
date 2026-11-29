@@ -22,20 +22,21 @@ import java.util.concurrent.ThreadLocalRandom;
 import static java.lang.System.console;
 
 public class BBClient {
-    private final String name;
+    private String name;
     private final int tokenLength= 32;
     private final int saltLength=32;
+
     private final int totalCells;
-    private final Map<String, PendingSend> pendingSends = new HashMap<>();
-    private final Map<String, PendingAck> pendingAcks = new HashMap<>();
+//    private final Map<String, PendingSend> pendingSends = new HashMap<>();
+//    private final Map<String, PendingAck> pendingAcks = new HashMap<>();
     private final List<ServerHandle> servers= new ArrayList<>();
-    private final HashMap<String,ClientChannels> contacts= new HashMap<>();
+    private static final HashMap<String,ClientChannels> contacts= new HashMap<>();
     private static final String COMMANDS = "/send <contact> <message> | /read <contact> | /reload | /quit";
 
 
     record ClientChannels(ChannelState send, ChannelState receive){ }
-    private record PendingSend(String message, byte[] encrypted, byte[] ackHash,ChannelState nextState){}
-    private record PendingAck(UUID id, MessagePacket packet, ChannelState nextState){}
+//    private record PendingSend(String message, byte[] encrypted, byte[] ackHash,ChannelState nextState){}
+//    private record PendingAck(UUID id, MessagePacket packet, ChannelState nextState){}
 
     static final class ServerHandle {
         final String host;
@@ -106,7 +107,7 @@ public class BBClient {
     }
 
 
-    public synchronized void addContact(String username, ClientChannels initial) {
+    public static synchronized void addContact(String username, ClientChannels initial) {
         ChannelFiles.validateName(username);
         if (username.isBlank() || username.chars().anyMatch(Character::isWhitespace) || username.contains("=")) {
             throw new IllegalArgumentException("Gebruik een contactnaam zonder spaties of gelijkteken.");
@@ -142,7 +143,7 @@ public class BBClient {
     }
 
 
-    public synchronized void send(String message, String sendToUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException, NotBoundException, InterruptedException {
+    public synchronized void send(String message, String sendToUser) throws Exception {
         ClientChannels contact = getClientChannelsUser(sendToUser);
         ChannelState sendState = contact.send();
 
@@ -175,6 +176,7 @@ public class BBClient {
         //encrypteer
         byte[] encrypted =MessageCipher.encrypt(secretKeySend,combined, random);
 
+        System.out.println("Send message on index: "+ indexSend);
         //plaats op board en hash token & bevestiging
         try{
             BulletinBoard board = server.stub();
@@ -189,7 +191,6 @@ public class BBClient {
             Thread.currentThread().interrupt();
         }
 
-        System.out.println("Send message on index: "+ indexSend);
         // genereer nieuwe symmetrische key
         secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
 
@@ -198,7 +199,7 @@ public class BBClient {
 
     }
 
-    public synchronized Optional<String> receive(String fromUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException, NotBoundException, InterruptedException {
+    public synchronized Optional<String> receive(String fromUser) throws Exception {
         ClientChannels contact = getClientChannelsUser(fromUser);
         ChannelState receiveState = contact.receive();
 
@@ -283,7 +284,21 @@ public class BBClient {
     }
 
 
-    void run(Path contactsDirectory) throws Exception{
+    static void run() throws Exception{
+        Path contactsDirectory = Path.of(Config.require("CONTACTS_DIR"));
+
+        String serverList = Config.env("SERVERS", "localhost:1099,localhost:1100,localhost:1101");
+        String mode = Config.env("MODE", "auto");
+        String name = Config.require("CLIENT_NAME");
+        Log.info("name=%s mode=%s SERVERS=%s%s", name, mode, serverList,
+                System.getenv("SERVERS") == null ? " (default: SERVERS is not set)" : "");
+        installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
+
+        System.out.printf("[%s] Verbonden met het bord, modus %s%n", name, mode);
+
+        BBClient client= new BBClient(name, serverList);
+        Log.info("connected to %d servers: %s", client.servers.size(), client.servers);
+
         try (var files = Files.list(contactsDirectory)) {
             for (Path file : files.filter(Files::isRegularFile).sorted().toList()) {
                 String filename = file.getFileName().toString();
@@ -293,37 +308,35 @@ public class BBClient {
                 }
             }
         }
-        String serverList = Config.env("SERVERS", "localhost:1099");
-        String mode = Config.env("MODE", "auto");
-//        installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
-
-        System.out.printf("[%s] Verbonden met het bord, modus %s%n", name, mode);
 
         switch(mode){
-            case "manual" -> interactive(contactsDirectory);
-            case "auto" -> automatic(Config.envInt("INTERVAL_MS",500));
+            case "manual" -> client.interactive(contactsDirectory);
+            case "auto" -> client.automatic(Config.envInt("INTERVAL_MS",500));
+            case "send" -> client.autoSend(Config.envInt("INTERVAL_MS",1_000));
+            case "read" -> client.autoRead(Config.envInt("INTERVAL_MS",1_000));
             default -> throw new IllegalStateException("Ongekende mode: " + mode);
         }
 
     }
 
-    public void poll() throws GeneralSecurityException, RemoteException {
+    public void poll() throws Exception {
         try{
             for (String fromUser : contactNames()) {
                 readAndPrint(fromUser);
             }
-        }catch(GeneralSecurityException | RemoteException | RuntimeException | NotBoundException | InterruptedException failure){
+        }catch(GeneralSecurityException | RemoteException | RuntimeException | NotBoundException failure){
             System.err.printf("[%s] Automatische ontvangst gestopt: %s%n", name, failure);
+            Log.info("[%s] Automatische ontvangst gestopt: %s%n", name, failure);
             throw new IllegalStateException(failure);
         }
     }
 
-    private synchronized void readAndPrint(String fromUser) throws GeneralSecurityException, RemoteException, NotBoundException, InterruptedException {
+    private synchronized void readAndPrint(String fromUser) throws Exception {
         Optional<String> message = receive(fromUser);
         message.ifPresent(s -> System.out.println(fromUser + " : " + s));
     }
 
-    private void interactive(Path contactsDirectory) throws IOException, GeneralSecurityException {
+    private void interactive(Path contactsDirectory) throws Exception {
         System.out.println("commands: /send <toUser> <message> | /read <fromUser> |  /add <contact>  | quit");
         BufferedReader input= new BufferedReader(new InputStreamReader(System.in));
 
@@ -356,7 +369,7 @@ public class BBClient {
         }
     }
 
-    private void automatic(int intervalMs) throws GeneralSecurityException, RemoteException, InterruptedException, NotBoundException {
+    private void automatic(int intervalMs) throws Exception {
         if (intervalMs <= 0) {
             throw new IllegalArgumentException("INTERVAL_MS moet positief zijn.");
         }
@@ -368,11 +381,48 @@ public class BBClient {
             if(!recipients.isEmpty()){
                 String receiver = recipients.get(idxReceiver % recipients.size());
                 send("Automatisch bericht "+ number + " van " + name, receiver);
+                number++;
                 poll();
                 idxReceiver= (idxReceiver+1)% recipients.size();
+                System.out.println("\n");
             }
             Thread.sleep(intervalMs);
 
+        }
+    }
+
+    private void autoRead(int intervalsMs) throws Exception {
+        if (intervalsMs <= 0) {
+            throw new IllegalArgumentException("INTERVALS_MS moet positief zijn.");
+        }
+        int idxReceiver= 0;
+        long number=1;
+        while(true){
+            List<String> recipients = contactNames();
+            if(!recipients.isEmpty()){
+                poll();
+                Log.info("Read message %d", number);
+                number++;
+            }
+            Thread.sleep(intervalsMs);
+        }
+    }
+
+    private void autoSend(int intervalsMs) throws Exception {
+        if (intervalsMs <= 0) {
+            throw new IllegalArgumentException("INTERVALS_MS moet positief zijn.");
+        }
+        int idxReceiver= 0;
+        long number=1;
+        while(true){
+            List<String> recipients = contactNames();
+            if(!recipients.isEmpty()){
+                String receiver = recipients.get(idxReceiver % recipients.size());
+                send("Automatisch bericht "+ number + " van " + name, receiver);
+                number++;
+                idxReceiver= (idxReceiver+1)% recipients.size();
+            }
+            Thread.sleep(intervalsMs);
         }
     }
 

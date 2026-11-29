@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
+import java.util.List;
 import java.util.Properties;
 
 final class ChannelFiles {
@@ -20,26 +21,59 @@ final class ChannelFiles {
         ChannelState reverse = new ChannelState(totalCells);
 
         Path output = directory.toAbsolutePath().normalize();
-        Files.createDirectories(output.getParent());
-        Files.createDirectory(output);
+
+        /*Files.createDirectories(output.getParent());
+        Files.createDirectory(output);*/
+        Files.createDirectories(output);
+
         Path firstDir = output.resolve(first);
         Path secondDir = output.resolve(second);
+
+        Files.createDirectories(firstDir);
+        Files.createDirectories(secondDir);
+
+        Path firstFile = firstDir.resolve(second + ".properties");
+        Path secondFile = secondDir.resolve(first + ".properties");
+
+        if (Files.exists(firstFile) || Files.exists(secondFile)) {
+            throw new IllegalStateException("Kanaal bestaat al tssen " + first + " en " + second);
+        }
+
+        boolean firstCreated = false;
+        boolean secondCreated = false;
+
         try {
-            Files.createDirectory(firstDir);
-            Files.createDirectory(secondDir);
-            write(firstDir.resolve(second + ".properties"), forward, reverse);
-            write(secondDir.resolve(first + ".properties"), reverse, forward);
-        } catch (IOException failure) {
+            Files.createFile(firstFile);
+            firstCreated = true;
+
+            Files.createFile(secondFile);
+            secondCreated = true;
+
+            write(firstFile, forward, reverse);
+            write(secondFile, reverse, forward);
+        } catch (IOException | RuntimeException failure) {
             try {
-                Files.deleteIfExists(secondDir.resolve(first + ".properties"));
-                Files.deleteIfExists(firstDir.resolve(second + ".properties"));
-                Files.deleteIfExists(secondDir);
-                Files.deleteIfExists(firstDir);
-                Files.deleteIfExists(output);
+                if (firstCreated) {
+                    Files.deleteIfExists(firstFile);
+                }
+                if (secondCreated) {
+                    Files.deleteIfExists(secondFile);
+                }
             } catch (IOException cleanupFailure) {
                 failure.addSuppressed(cleanupFailure);
             }
             throw failure;
+        }
+    }
+
+    static void createAllPairs(Path directory, List<String> users, int totalCells) throws IOException, NoSuchAlgorithmException {
+        for (int i=0; i<users.size(); i++) {
+            for (int j = i+1; j < users.size(); j++) {
+                String first = users.get(i);
+                String second = users.get(j);
+
+                createPair(directory, first, second, totalCells);
+            }
         }
     }
 

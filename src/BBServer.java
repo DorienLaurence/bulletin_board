@@ -6,7 +6,7 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 
-public class BBServer extends UnicastRemoteObject implements BulletinBoard {
+public class BBServer implements BulletinBoard {
 
     static final String BINDING= "BulletinBoardService";
     private static Registry registry;
@@ -22,7 +22,6 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
     //OPMERKING: cellCount per server
     private BBServer(int cellCount, int partition, int partitions, int stubport) throws RemoteException {
-        super(stubport);
         this.partition = partition;
         this.partitions = partitions;
         if (cellCount <= 0) {
@@ -37,7 +36,7 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
     }
 
     @Override
-    public  void add(int index, byte[] value, byte[] tag, byte[] ackHash) {
+    public  void add(int index, byte[] value, byte[] tag, byte[] ackHash) throws WrongPartitionException {
         Objects.requireNonNull(value, "value mag niet null zijn");
         Objects.requireNonNull(tag, "tag mag niet null zijn");
         Objects.requireNonNull(ackHash, "ackHash mag niet null zijn");
@@ -48,18 +47,21 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
         // Kopieer arrays: de aanroeper mag opgeslagen gegevens niet achteraf wijzigen.
         System.out.println("Plaats message op: "+ index);
         cellAt(index).add(new BBServer.Entry(value.clone(), tag.clone() ,ackHash.clone()));
+        requests.incrementAndGet();
     }
 
 
 
     @Override
-    public PeekedMessage get(int index, byte[] token) {
+    public PeekedMessage get(int index, byte[] token) throws WrongPartitionException {
         System.out.println("Haal message op: "+ index);
         byte[] wantedTag = Tags.fromToken(token);
+        requests.incrementAndGet();
         return cellAt(index).peek(wantedTag).orElse(null);
     }
 
-    public boolean ack(int index, UUID messageId, byte[] ackSecret) {
+    @Override
+    public boolean ack(int index, UUID messageId, byte[] ackSecret) throws WrongPartitionException {
         Objects.requireNonNull(messageId, "messageId mag niet null zijn");
         Objects.requireNonNull(ackSecret, "ackSecret mag niet null zijn");
         if (ackSecret.length != ackSecretLength) {
@@ -68,10 +70,14 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
         return cellAt(index).ack(messageId, Tags.fromToken(ackSecret));
     }
 
+    @Override
+    public int partition() {
+        return partition;
+    }
 
-    private BBServer.Cell cellAt(int index) {
+    private BBServer.Cell cellAt(int index) throws WrongPartitionException {
         if (index < 0 || Math.floorMod(index, partitions) != partition) {
-            throw new IllegalArgumentException("Verkeerde partitie voor index " + index);
+            throw new WrongPartitionException(index, Math.floorMod(index, partitions), partition);
         }
         return cells.get(Math.floorDiv(index,partitions));
     }
@@ -95,8 +101,9 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
 
 
     static void run() throws Exception {
-        int partition= Integer.parseInt(System.getenv("PARTITION"));
-        int partitions = Config.envInt("PARTITIONS", 1);
+        //int partition= Integer.parseInt(System.getenv("PARTITION"));
+        int partition = Integer.parseInt(Config.require("PARTITION"));
+        int partitions = Config.envInt("PARTITIONS", 3);
         int registryPort = Config.envInt("REGISTRY_PORT", 1099);
         if (partition < 0 || partition >= partitions) {
             throw new IllegalArgumentException("PARTITION must be in [0, " + partitions + ")");
@@ -105,14 +112,15 @@ public class BBServer extends UnicastRemoteObject implements BulletinBoard {
         instance = new BBServer(Config.envInt("CELLCOUNT", 20),partition, partitions, stubPort);
         registry = LocateRegistry.createRegistry(registryPort);
 
-//        BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
+        BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
+        registry.rebind(BINDING, stub);
 
-
-        registry.rebind(BINDING, instance);
+        Log.info("partition %d/%d ready, registry port %d", partition, partitions, registryPort);
+        Log.info("stub handed to clients: %s", stub);
 
         while (true) {
             Thread.sleep(10_000);
-            System.out.println("Server is alive");
+            Log.info("partition %d: %d requests served", partition, instance.requests.get());
         }
     }
 

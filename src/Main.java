@@ -1,24 +1,41 @@
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
 
 public class Main {
     public static void main(String[] args) throws Exception {
-        String role = args[0];
+        String role = Config.env("ROLE", "server");
         switch (role) {
             case "server" -> BBServer.run();
-            case "client" ->{
-                String name = Config.require("CLIENT_NAME");
-                Path contacts = Path.of(Config.require("CONTACTS_DIR"));
-                BBClient.installConnectTimeout(Config.envInt("CONNECT_TIMEOUT_MS", 5000));
-                BBClient client = new BBClient(name, Config.env("SERVERS", "localhost:1099"));
-
-                client.run(contacts);
-
-            }
+            case "client" -> BBClient.run();
             case "setup" -> {
-                if (args.length != 5) {
+                if (args.length < 4) {
                     throw new IllegalArgumentException("Gebruik: Main setup <nieuwe map> <naam 1> <naam 2> <totaal cellen>");
                 }
-                ChannelFiles.createPair(Path.of(args[1]), args[2], args[3], Integer.parseInt(args[4]));
+
+                Path directory = Path.of(args[0]);
+                int totalCells = Integer.parseInt(args[1]);
+
+                var users = java.util.Arrays.asList(java.util.Arrays.copyOfRange(args, 2, args.length));
+
+                if (users.size() < 2) {
+                    throw new IllegalArgumentException("Geef minstens twee gebruikers op.");
+                }
+
+                Set<String> uniqueNames = new HashSet<>();
+
+                for (String user : users) {
+                    ChannelFiles.validateName(user);
+                    if (!uniqueNames.add(user.toLowerCase())) {
+                        throw new IllegalArgumentException("Dubbele gebruikersnaam: " + user);
+                    }
+                }
+
+                ChannelFiles.createAllPairs(directory, users, totalCells);
+
+                System.out.println("Setup completed for " + users.size() + " clients.");
+
+                //ChannelFiles.createPair(Path.of(args[1]), args[2], args[3], Integer.parseInt(args[4]));
 
             }
             default -> {
