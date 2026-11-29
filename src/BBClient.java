@@ -17,41 +17,72 @@ import java.rmi.registry.Registry;
 import java.rmi.server.RMISocketFactory;
 import java.security.*;
 import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
 
 import static java.lang.System.console;
 
 public class BBClient {
-    private String name;
+    private final String name;
     private final int tokenLength= 32;
     private final int saltLength=32;
+    private final int totalCells;
+    private final Map<String, PendingSend> pendingSends = new HashMap<>();
+    private final Map<String, PendingAck> pendingAcks = new HashMap<>();
     private final List<ServerHandle> servers= new ArrayList<>();
     private final HashMap<String,ClientChannels> contacts= new HashMap<>();
-    private final int totalCells;
+    private static final String COMMANDS = "/send <contact> <message> | /read <contact> | /reload | /quit";
 
 
     record ClientChannels(ChannelState send, ChannelState receive){ }
+    private record PendingSend(String message, byte[] encrypted, byte[] ackHash,ChannelState nextState){}
+    private record PendingAck(UUID id, MessagePacket packet, ChannelState nextState){}
+
     static final class ServerHandle {
         final String host;
         final int port;
         private BulletinBoard stub;
 
-        ServerHandle(String hostPort) throws Exception {
-            String[] parts = hostPort.trim().split(":");
+        ServerHandle(String hostPort) {
+            String[] parts = hostPort.trim().split(":",-1);
+            if (parts.length != 2 || parts[0].isBlank()) {
+                throw new IllegalArgumentException("Gebruik host:poort in SERVERS: " + hostPort);
+            }
             this.host = parts[0];
             this.port = Integer.parseInt(parts[1]);
-            Registry registry = LocateRegistry.getRegistry(host, port);
-            this.stub = (BulletinBoard) registry.lookup(BBServer.BINDING);
+            if (port < 1 || port > 65535) {
+                throw new IllegalArgumentException("Ongeldige poort in SERVERS: " + hostPort);
+            }
         }
 
-        BulletinBoard stub() throws RemoteException, NotBoundException {
-            return stub;
+        BulletinBoard stub() throws RemoteException, NotBoundException, InterruptedException {
+            if(stub!=null){
+                return stub;
+            }
+            int attempts =Config.envInt("STARTUP_ATTEMPTS", 60);
+            int delayMs =Config.envInt("RETRY_DELAY_MS", 250);
+
+            for(int i=1; i <=attempts; i++){
+                try{
+                    reconnect();
+                    System.out.println("RECONNECTED to " + host);
+                    return stub;
+                }catch(RemoteException | NotBoundException e){
+                    System.out.println("RETRY " + i + " host="+host+" error=" + e.getClass().getSimpleName());
+                    if (i == attempts) {
+                        throw e;
+                    }
+                    long jitter = ThreadLocalRandom.current().nextLong(0, 100);
+                    Thread.sleep(delayMs + jitter);
+                    delayMs = Math.min(delayMs * 2, 2000);
+                }
+            }
+            throw new IllegalStateException("Unexpected reconnect state");
         }
-
-
-
-        BulletinBoard reconnect() throws RemoteException, NotBoundException {
-            Registry registry = LocateRegistry.getRegistry(host, port);
-            return stub = (BulletinBoard) registry.lookup(BBServer.BINDING);
+        public void invalidate() {
+            stub = null;
+        }
+        public void reconnect() throws RemoteException, NotBoundException {
+            stub= lookup(host, port);
         }
 
         @Override
@@ -60,33 +91,37 @@ public class BBClient {
         }
     }
 
-    public BBClient(String name, String serverList) throws Exception {
-        int cellsPerPartition=0;
+    public BBClient(String name, String serverList)  {
         this.name=name;
-        for (String address: serverList.split(",")) {
+
+        for (String address: serverList.split(",",-1)) {
             ServerHandle server = new ServerHandle(address);
-            int localCells = server.stub().getCellCount();
-            //laatste check of evenveel cells als partitie ervoor
-            if (localCells <= 0 || (!servers.isEmpty() && localCells != cellsPerPartition)) {
-                throw new IllegalStateException("Alle partities moeten evenveel cellen hebben en minstens één cel.");
-            }
-            cellsPerPartition = localCells;
             servers.add(server);
         }
-        this.totalCells = cellsPerPartition * servers.size();
+        int cellsPerPartition = Config.envInt("CELLCOUNT", Config.CELLS_PER_PARTITION);
+        totalCells = Config.envInt("TOTAL_CELLS", Math.multiplyExact(servers.size(), cellsPerPartition));
+        if (totalCells <= 0) {
+            throw new IllegalArgumentException("TOTAL_CELLS moet positief zijn.");
+        }
     }
+
 
     public synchronized void addContact(String username, ClientChannels initial) {
         ChannelFiles.validateName(username);
         if (username.isBlank() || username.chars().anyMatch(Character::isWhitespace) || username.contains("=")) {
             throw new IllegalArgumentException("Gebruik een contactnaam zonder spaties of gelijkteken.");
         }
-        Objects.checkIndex(initial.send().index(), totalCells);
-        Objects.checkIndex(initial.receive().index(), totalCells);
+        Objects.checkIndex(initial.send().index(), Config.TOTAL_CELLS);
+        Objects.checkIndex(initial.receive().index(), Config.TOTAL_CELLS);
 
         if (contacts.putIfAbsent(username, initial) != null) {
             throw new IllegalArgumentException("Contact bestaat al: " + username);
         }
+    }
+
+    static BulletinBoard lookup(String host, int port) throws RemoteException, NotBoundException {
+        Registry registry = LocateRegistry.getRegistry(host, port);
+        return (BulletinBoard) registry.lookup(BBServer.BINDING);
     }
 
 
@@ -107,20 +142,21 @@ public class BBClient {
     }
 
 
-    public synchronized void send(String message, String sendToUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException, NotBoundException {
+    public synchronized void send(String message, String sendToUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException, NotBoundException, InterruptedException {
         ClientChannels contact = getClientChannelsUser(sendToUser);
         ChannelState sendState = contact.send();
 
         SecretKey secretKeySend= sendState.key();
         int indexSend= sendState.index();
         byte[] tokenSend= sendState.token();
-        ServerHandle server= servers.get(partitionOf(indexSend));
-        BulletinBoard board = server.stub();
+
+        int partition= partitionOf(indexSend);
+        ServerHandle server= servers.get(partition);
 
         SecureRandom random = new SecureRandom();
 
         // genereer random volgende index
-        int nextIdx = random.nextInt(totalCells);
+        int nextIdx = random.nextInt(Config.TOTAL_CELLS);
         // genereer random volgende token
         byte[] nextToken = new byte[tokenLength];
         random.nextBytes(nextToken);
@@ -139,16 +175,21 @@ public class BBClient {
         //encrypteer
         byte[] encrypted =MessageCipher.encrypt(secretKeySend,combined, random);
 
-        System.out.println("Send message on index: "+ indexSend);
         //plaats op board en hash token & bevestiging
         try{
+            BulletinBoard board = server.stub();
             board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
         }
-        catch(Exception e){
-            board = server.reconnect();
-            board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
+        catch(RemoteException e){
+            server.invalidate();
+            System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
+        }catch(NotBoundException e){
+            server.invalidate();
+        }catch(InterruptedException e ){
+            Thread.currentThread().interrupt();
         }
 
+        System.out.println("Send message on index: "+ indexSend);
         // genereer nieuwe symmetrische key
         secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
 
@@ -157,23 +198,25 @@ public class BBClient {
 
     }
 
-    public synchronized Optional<String> receive(String fromUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException, NotBoundException {
+    public synchronized Optional<String> receive(String fromUser) throws NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException, RemoteException, NotBoundException, InterruptedException {
         ClientChannels contact = getClientChannelsUser(fromUser);
         ChannelState receiveState = contact.receive();
 
         SecretKey secretKeyReceive= receiveState.key();
         int indexReceive= receiveState.index();
         byte[] tokenReceive= receiveState.token();
-        ServerHandle server= servers.get(partitionOf(indexReceive));
-        BulletinBoard board = server.stub();
+        int partition= partitionOf(indexReceive);
+        ServerHandle server= servers.get(partition);
+        BulletinBoard board= server.stub();
 
-        Optional<BulletinBoard.PeekedMessage> optionalU;
+        Optional<BulletinBoard.PeekedMessage> optionalU = Optional.empty();
 
         try {
             optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));
-        }catch(Exception e){
-            board= server.reconnect();
-            optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));
+        }
+        catch(RemoteException e){
+                server.invalidate();
+                System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
         }
 
         if (optionalU.isEmpty()) {
@@ -269,13 +312,13 @@ public class BBClient {
             for (String fromUser : contactNames()) {
                 readAndPrint(fromUser);
             }
-        }catch(GeneralSecurityException | RemoteException | RuntimeException | NotBoundException failure){
+        }catch(GeneralSecurityException | RemoteException | RuntimeException | NotBoundException | InterruptedException failure){
             System.err.printf("[%s] Automatische ontvangst gestopt: %s%n", name, failure);
             throw new IllegalStateException(failure);
         }
     }
 
-    private synchronized void readAndPrint(String fromUser) throws GeneralSecurityException, RemoteException, NotBoundException {
+    private synchronized void readAndPrint(String fromUser) throws GeneralSecurityException, RemoteException, NotBoundException, InterruptedException {
         Optional<String> message = receive(fromUser);
         message.ifPresent(s -> System.out.println(fromUser + " : " + s));
     }
