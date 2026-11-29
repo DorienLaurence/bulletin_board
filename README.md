@@ -45,7 +45,7 @@ docker network create bbnet
 **Stap 2: Start een partitie op het netwerk.**
 
 ```bash
-docker docker run -d \
+docker run -d \
   --name p0 \
   --network bbnet \
   -e ROLE=server \
@@ -56,7 +56,7 @@ docker docker run -d \
 Doe hetzelfde voor p1 en p2:
 
 ```bash
-docker docker run -d \
+docker run -d \
   --name p1 \
   --network bbnet \
   -e ROLE=server \
@@ -65,7 +65,7 @@ docker docker run -d \
 ```
 
 ```bash
-docker docker run -d \
+docker run -d \
   --name p2 \
   --network bbnet \
   -e ROLE=server \
@@ -101,7 +101,22 @@ docker run --rm -it \
  bulletinboard:1.0
 ```
 
-**Stap 4: Verwijder de partitie `p0`.**
+**Stap 4: Start een automatische client.**
+
+```bash
+docker run --rm \
+ --network bbnet \
+ -v "$(pwd)/demo-kanalen/Alice:/contacts:ro" \
+ -e ROLE=client \
+ -e MODE=manual \
+ -e SERVERS=p0:1099,p1:1099,p2:1099  \
+ -e CONTACTS_DIR=/contacts \
+ -e CLIENT_NAME=Alice \
+ bulletinboard:1.0
+```
+
+
+**Stap 5: Verwijder de partitie `p0`.**
 
 ```bash
 docker rm -f p0
