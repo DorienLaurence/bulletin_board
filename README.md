@@ -149,13 +149,49 @@ docker run --rm \
 docker rm -f p0
 ```
 
-### 2.2 Drie partities en twintig clients starten
+## 2.2 Drie partities en twintig clients starten
 
 Start drie partities en twintig clients met Docker Compose:
 
 ```bash
-docker compose up -d --scale client=20
+docker compose up -d
 ```
+
+Controleer de status van de containers:
+
+```bash
+docker compose ps -a
+```
+
+### Setup controleren
+
+Bekijk de logs van de setup-container:
+
+```bash
+docker compose logs clients-setup
+```
+
+Verwachte output:
+
+```text
+clients-setup-1  | Setup completed for 20 clients.
+```
+
+### Logs van een client bekijken
+
+Bekijk de logs van een specifieke client, bijvoorbeeld client 1:
+
+```bash
+docker compose logs bulletinboard-client-1
+```
+
+Voeg de `-f`-flag toe om de logs continu te volgen:
+
+```bash
+docker compose logs -f bulletinboard-client-1
+```
+
+### Docker Compose stoppen
 
 Stop alle Compose-containers (clients en servers):
 
@@ -211,7 +247,7 @@ kind-ds-bb
 
 ### 3.3 Servers starten
 
-Pas de serverconfiguratie toe:
+Start de servers:
 
 ```bash
 kubectl apply -f k8s/servers.yaml
@@ -238,7 +274,15 @@ Bekijk de logs van een specifieke server, bijvoorbeeld server 1:
 kubectl logs bulletinboard-1
 ```
 
-### 3.4 Configuratie toepassen
+### 3.4 Persistent Volume Claim aanmaken
+
+Maak de Persistent Volume Claim (PVC) aan voor de clientgegevens:
+
+```bash
+kubectl apply -f k8s/clients-pvc.yaml
+```
+
+### 3.5 Configuratie toepassen
 
 Pas de configuratie toe:
 
@@ -246,7 +290,41 @@ Pas de configuratie toe:
 kubectl apply -f k8s/config.yaml
 ```
 
-### 3.5 Clients starten
+### 3.6 Persistent Volume controleren
+
+Controleer of de PVC correct is aangemaakt:
+
+```bash
+kubectl get pvc
+```
+
+Bekijk de details van de PVC:
+
+```bash
+kubectl describe pvc bulletinboard-clients-data
+```
+
+### 3.7 Clients setup uitvoeren
+
+Start de setup-job:
+
+```bash
+kubectl apply -f k8s/clients-setup-job.yaml
+```
+
+Wacht tot de setup-job succesvol is afgerond:
+
+```bash
+kubectl wait --for=condition=complete job/bulletinboard-clients-setup --timeout=120s
+```
+
+Bekijk de logs van de setup-job:
+
+```bash
+kubectl logs job/bulletinboard-clients-setup
+```
+
+### 3.8 Clients starten
 
 Pas de clientconfiguratie toe:
 
@@ -289,7 +367,7 @@ bulletinboard-client-5586d997-xhctt   1/1     Running   0          9s
 bulletinboard-client-5586d997-zfzmp   1/1     Running   0          9s
 ```
 
-### 3.6 Clientlogs bekijken
+### 3.9 Clientlogs bekijken
 
 Bekijk de logs van alle clients:
 
@@ -297,7 +375,19 @@ Bekijk de logs van alle clients:
 kubectl logs -l app=bulletinboard-client --prefix --tail=2
 ```
 
-### 3.7 Interactieve client starten
+Bekijk de logs van één specifieke client, bijvoorbeeld client 0:
+
+```bash
+kubectl logs bulletinboard-client-0
+```
+
+Volg de logs van een client continu, bijvoorbeeld client 1:
+
+```bash
+kubectl logs -f bulletinboard-client-1
+```
+
+### 3.10 Interactieve client starten
 
 Pas de configuratie voor de interactieve client toe:
 
@@ -305,7 +395,7 @@ Pas de configuratie voor de interactieve client toe:
 kubectl apply -f k8s/manual.yaml
 ```
 
-### 3.8 Kubernetes-cluster verwijderen
+### 3.11 Kubernetes-cluster verwijderen
 
 **Let op: voer deze stap pas uit wanneer je volledig klaar bent!**
 
