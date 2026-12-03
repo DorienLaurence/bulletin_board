@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.rmi.NotBoundException;
 import java.rmi.RemoteException;
+import java.rmi.NoSuchObjectException;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.rmi.server.RMISocketFactory;
@@ -178,7 +179,87 @@ public class BBClient {
 
         System.out.println("Send message on index: "+ indexSend);
         //plaats op board en hash token & bevestiging
-        try{
+
+        try {
+            boolean added = false;
+
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                try {
+                    BulletinBoard board = server.stub();
+
+                    System.out.printf(
+                            "[%s] ADD to=%s index=%d partition=%d%n",
+                            name,
+                            sendToUser,
+                            indexSend,
+                            partition
+                    );
+
+                    board.add(
+                            indexSend,
+                            encrypted,
+                            Tags.fromToken(tokenSend),
+                            Tags.fromToken(ackSecret)
+                    );
+
+                    added = true;
+                    break;
+
+                } catch (NoSuchObjectException e) {
+                    server.invalidate();
+
+                    if (attempt == 2) {
+                        throw e;
+                    }
+
+                    System.out.println(
+                            "Stale RMI stub for " + server +
+                                    ", reconnecting and retrying ADD..."
+                    );
+                }
+            }
+
+            if (!added) {
+                throw new RemoteException("ADD failed");
+            }
+
+            // Only update channel state after successful ADD.
+            secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
+
+            sendState = new ChannelState(secretKeySend, nextIdx, nextToken);
+
+            contacts.put(
+                    sendToUser,
+                    new ClientChannels(sendState, contact.receive())
+            );
+
+            System.out.printf(
+                    "[%s] SEND STATE UPDATED to=%s nextIndex=%d%n",
+                    name,
+                    sendToUser,
+                    nextIdx
+            );
+
+        } catch (RemoteException e) {
+            server.invalidate();
+            System.err.printf(
+                    "ERROR partition=%d host=%s exception=%s message=%s%n",
+                    partition,
+                    server,
+                    e.getClass().getName(),
+                    e.getMessage()
+            );
+            e.printStackTrace();
+
+        } catch (NotBoundException e) {
+            server.invalidate();
+
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
+
+        /*try{
             BulletinBoard board = server.stub();
             System.out.printf(
                     "[%s] ADD to=%s index=%d partition=%d%n",
@@ -206,11 +287,20 @@ public class BBClient {
         catch(RemoteException e){
             server.invalidate();
             System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
+            System.err.printf(
+                    "ERROR partition=%d host=%s exception=%s message=%s%n",
+                    partition,
+                    server,
+                    e.getClass().getName(),
+                    e.getMessage()
+            );
+
+            e.printStackTrace();
         }catch(NotBoundException e){
             server.invalidate();
         }catch(InterruptedException e ){
             Thread.currentThread().interrupt();
-        }
+        }*/
 
 
     }
@@ -230,7 +320,30 @@ public class BBClient {
         Optional<BulletinBoard.PeekedMessage> optionalU = Optional.empty();
 
         try {
-            BulletinBoard board= server.stub();
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                try {
+                    BulletinBoard board= server.stub();
+                    optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));
+
+                    System.out.printf(
+                            "[%s] GET from=%s index=%d result=%s%n",
+                            name,
+                            fromUser,
+                            indexReceive,
+                            optionalU.isPresent() ? "MESSAGE" : "EMPTY"
+                    );
+                    break;
+                } catch (RemoteException e) {
+                    server.invalidate();
+
+                    if (attempt == 2) {
+                        throw e;
+                    }
+
+                    System.out.println("RMI connection lost to " + server + ", reconnecting and retrying GET...");
+                }
+            }
+            /*BulletinBoard board= server.stub();
             optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));
 
             System.out.printf(
@@ -239,12 +352,21 @@ public class BBClient {
                     fromUser,
                     indexReceive,
                     optionalU.isPresent() ? "MESSAGE" : "EMPTY"
-            );
+            );*/
         }
         catch(RemoteException e){
-                server.invalidate();
-                System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
-                return Optional.empty(); // ga uit de functie want je kan niet lezen vd server
+                //server.invalidate();
+                //System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
+            System.err.printf(
+                    "ERROR partition=%d host=%s exception=%s message=%s%n",
+                    partition,
+                    server,
+                    e.getClass().getName(),
+                    e.getMessage()
+            );
+
+            e.printStackTrace();
+            return Optional.empty(); // ga uit de functie want je kan niet lezen vd server
         }
 
         if (optionalU.isEmpty()) {
@@ -381,7 +503,7 @@ public class BBClient {
     }
 
     private void interactive(Path contactsDirectory) throws Exception {
-        System.out.println("commands: /send <toUser> <message> | /read <fromUser> |  /add <contact>  | quit");
+        System.out.println("commands: /send <toUser> <message> | /read <fromUser> |  /add <contact>  | /quit");
         BufferedReader input= new BufferedReader(new InputStreamReader(System.in));
 
         while(true){
