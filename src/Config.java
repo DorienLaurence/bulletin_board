@@ -18,6 +18,10 @@ final class Config {
         return Integer.parseInt(env(key, Integer.toString(def)));
     }
 
+    static long envLong(String key, long def) {
+        return Long.parseLong(env(key, Long.toString(def)));
+    }
+
     static String require(String key) {
         String v = System.getenv(key);
         if (v == null || v.isBlank()) {
