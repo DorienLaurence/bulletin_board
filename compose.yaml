@@ -9,7 +9,10 @@ services:
       PARTITIONS: "3"
       REGISTRY_PORT: "1099"
       EXPORT_PORT: "2099"
+      DATA_DIR: /app/data
       JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p0
+    volumes:
+      - p0-data:/app/data
 
   p1:
     image: bulletinboard:1.0
@@ -19,7 +22,10 @@ services:
       PARTITIONS: "3"
       REGISTRY_PORT: "1099"
       EXPORT_PORT: "2099"
+      DATA_DIR: /app/data
       JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p1
+    volumes:
+      - p1-data:/app/data
 
   p2:
     image: bulletinboard:1.0
@@ -29,7 +35,10 @@ services:
       PARTITIONS: "3"
       REGISTRY_PORT: "1099"
       EXPORT_PORT: "2099"
+      DATA_DIR: /app/data
       JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p2
+    volumes:
+      - p2-data:/app/data
 
   # ---- setup ----------
   clients-setup:
@@ -264,4 +273,13 @@ services:
 
 volumes:
   clients-data:
+    driver: local
+
+  p0-data:
+    driver: local
+
+  p1-data:
+    driver: local
+
+  p2-data:
     driver: local

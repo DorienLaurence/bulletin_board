@@ -18,7 +18,7 @@ spec:
               value: "setup"
           args:
             - "/data/demo-kanalen"
-            - "100" # totaal aantal cellen over alle servers
+            - "60" # totaal aantal cellen over alle servers
             - "bulletinboard-client-0"
             - "bulletinboard-client-1"
             - "bulletinboard-client-2"
