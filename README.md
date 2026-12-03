@@ -395,7 +395,21 @@ Pas de configuratie voor de interactieve client toe:
 kubectl apply -f k8s/manual.yaml
 ```
 
-### 3.11 Kubernetes-cluster verwijderen
+## 3.11 Bekijk de properties files
+Via client shell:
+```bash
+kubectl exec -it bulletinboard-client-1 -- sh
+cd /contacts
+ls -la
+cat bulletinboard-client-1.properties
+```
+Rechtstreeks:
+```bash
+kubectl exec bulletinboard-client-1 -- \
+  cat /contacts/bulletinboard-client-1.properties
+```
+
+### 3.12 Kubernetes-cluster verwijderen
 
 **Let op: voer deze stap pas uit wanneer je volledig klaar bent!**
 

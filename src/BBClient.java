@@ -180,7 +180,28 @@ public class BBClient {
         //plaats op board en hash token & bevestiging
         try{
             BulletinBoard board = server.stub();
+            System.out.printf(
+                    "[%s] ADD to=%s index=%d partition=%d%n",
+                    name,
+                    sendToUser,
+                    indexSend,
+                    partition
+            );
             board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
+
+            // NOTE: UPDATE DE VOLGENDE STATE ENKEL ALS DE ADD GELUKT IS
+            // genereer nieuwe symmetrische key
+            secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
+
+            sendState= new ChannelState(secretKeySend, nextIdx, nextToken);
+            contacts.put(sendToUser, new ClientChannels(sendState, contact.receive()));
+
+            System.out.printf(
+                    "[%s] SEND STATE UPDATED to=%s nextIndex=%d%n",
+                    name,
+                    sendToUser,
+                    nextIdx
+            );
         }
         catch(RemoteException e){
             server.invalidate();
@@ -191,11 +212,6 @@ public class BBClient {
             Thread.currentThread().interrupt();
         }
 
-        // genereer nieuwe symmetrische key
-        secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
-
-        sendState= new ChannelState(secretKeySend, nextIdx, nextToken);
-        contacts.put(sendToUser, new ClientChannels(sendState, contact.receive()));
 
     }
 
@@ -206,18 +222,29 @@ public class BBClient {
         SecretKey secretKeyReceive= receiveState.key();
         int indexReceive= receiveState.index();
         byte[] tokenReceive= receiveState.token();
+
         int partition= partitionOf(indexReceive);
         ServerHandle server= servers.get(partition);
-        BulletinBoard board= server.stub();
+
 
         Optional<BulletinBoard.PeekedMessage> optionalU = Optional.empty();
 
         try {
+            BulletinBoard board= server.stub();
             optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));
+
+            System.out.printf(
+                    "[%s] GET from=%s index=%d result=%s%n",
+                    name,
+                    fromUser,
+                    indexReceive,
+                    optionalU.isPresent() ? "MESSAGE" : "EMPTY"
+            );
         }
         catch(RemoteException e){
                 server.invalidate();
                 System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
+                return Optional.empty(); // ga uit de functie want je kan niet lezen vd server
         }
 
         if (optionalU.isEmpty()) {
@@ -241,15 +268,32 @@ public class BBClient {
         int nextIdx= messagePacket.nextIndex();
         byte[] nextToken= messagePacket.nextToken();
 
+        try {
+            BulletinBoard board= server.stub();
+            //check of ackSecret overeenkomt met de hash in entry -> JA: verwijderen
+            if(!board.ack(indexReceive,messageId, messagePacket.ackSecret())){
+                throw new IllegalStateException("Het bord heeft het opgehaalde bericht niet bevestigd.");
+            }
 
-        //check of ackSecret overeenkomt met de hash in entry -> JA: verwijderen
-        if(!board.ack(indexReceive,messageId, messagePacket.ackSecret())){
-            throw new IllegalStateException("Het bord heeft het opgehaalde bericht niet bevestigd.");
+            // NOTE: UPDATE DE VOLGENDE STATE ENKEL ALS DE ADD GELUKT IS
+            secretKeyReceive = KeyDerivation.deriveKey(secretKeyReceive, messagePacket.salt());
+            receiveState= new ChannelState(secretKeyReceive, nextIdx, nextToken);
+            contacts.put(fromUser, new ClientChannels(contact.send(), receiveState));
+
+            System.out.printf(
+                    "[%s] RECEIVE STATE UPDATED from=%s nextIndex=%d%n",
+                    name,
+                    fromUser,
+                    nextIdx
+            );
+
+        } catch (RemoteException e) {
+            server.invalidate();
+            System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
+            return Optional.empty(); // geef niks terug, ookal is het wel gelezen, want het is nog niet verwijderd op de server
         }
 
-        secretKeyReceive = KeyDerivation.deriveKey(secretKeyReceive, messagePacket.salt());
-        receiveState= new ChannelState(secretKeyReceive, nextIdx, nextToken);
-        contacts.put(fromUser, new ClientChannels(contact.send(), receiveState));
+
 
         return Optional.of(message);
 
