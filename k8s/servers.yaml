@@ -19,6 +19,15 @@ metadata:
 spec:
   serviceName: bulletinboard
   replicas: 3
+  volumeClaimTemplates:
+    - metadata:
+        name: bulletinboard-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
   podManagementPolicy: Parallel
   selector:
     matchLabels:
@@ -54,5 +63,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            - name: DATA_DIR
+              value: /app/data
             - name: JAVA_TOOL_OPTIONS
               value: "-Djava.rmi.server.hostname=$(POD_NAME).bulletinboard.default.svc.cluster.local"
+          volumeMounts:
+            - mountPath: /app/data
+              name: bulletinboard-data

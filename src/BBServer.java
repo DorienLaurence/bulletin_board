@@ -1,3 +1,9 @@
+import storage.Operation;
+import storage.OperationType;
+import storage.WriteAheadLog;
+
+import java.io.IOException;
+import java.nio.file.Path;
 import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
@@ -18,10 +24,14 @@ public class BBServer implements BulletinBoard {
     private final List<BBServer.Cell> cells;
     private final AtomicLong requests = new AtomicLong(); //TODO: voor in toekomst, load balancing
 
+    private final WriteAheadLog wal;
+    private long sequence;
+    private final Object lock = new Object();
+
 
 
     //OPMERKING: cellCount per server
-    private BBServer(int cellCount, int partition, int partitions, int stubport) throws RemoteException {
+    private BBServer(int cellCount, int partition, int partitions, int stubport) throws RemoteException, IOException {
         this.partition = partition;
         this.partitions = partitions;
         if (cellCount <= 0) {
@@ -33,6 +43,14 @@ public class BBServer implements BulletinBoard {
         }
         cells = List.copyOf(allocated);
 
+        Path logPath = Path.of(Config.env("DATA_DIR", "/app/data"), "partition-" + partition + ".wal");
+        wal = new WriteAheadLog(logPath);
+
+        List<Operation> recovered = wal.recover();
+        for (Operation op : recovered) {
+            applyOperation(op);
+        }
+        sequence = recovered.isEmpty() ? 0 : recovered.get(recovered.size() - 1).sequence();
     }
 
     @Override
@@ -41,13 +59,32 @@ public class BBServer implements BulletinBoard {
         Objects.requireNonNull(tag, "tag mag niet null zijn");
         Objects.requireNonNull(ackHash, "ackHash mag niet null zijn");
 
-        if (tag.length != Tags.LENGTH_BYTES || ackHash.length != Tags.LENGTH_BYTES) {
-            throw new IllegalArgumentException("Een SHA-256-tag/bevestiging moet 32 bytes bevatten");
+        synchronized (lock) {
+            Cell cell = cellAt(index);
+            UUID id = UUID.randomUUID();
+            Operation operation = new Operation(
+                    OperationType.ADD, sequence+1, index, id, value.clone(), tag.clone(), ackHash.clone()
+            );
+
+            try {
+                wal.append(operation);
+            } catch (IOException e) {
+                throw new IllegalStateException("Could not persist ADD operation", e);
+            }
+
+            if (tag.length != Tags.LENGTH_BYTES || ackHash.length != Tags.LENGTH_BYTES) {
+                throw new IllegalArgumentException("Een SHA-256-tag/bevestiging moet 32 bytes bevatten");
+            }
+
+            // Kopieer arrays: de aanroeper mag opgeslagen gegevens niet achteraf wijzigen.
+            System.out.println("Plaats message op: "+ index);
+            cell.add(new Entry(id, value.clone(), tag.clone(), ackHash.clone()));
+
+            sequence++;
+            requests.incrementAndGet();
         }
-        // Kopieer arrays: de aanroeper mag opgeslagen gegevens niet achteraf wijzigen.
-        System.out.println("Plaats message op: "+ index);
-        cellAt(index).add(new BBServer.Entry(value.clone(), tag.clone() ,ackHash.clone()));
-        requests.incrementAndGet();
+
+
     }
 
 
@@ -67,7 +104,32 @@ public class BBServer implements BulletinBoard {
         if (ackSecret.length != ackSecretLength) {
             throw new IllegalArgumentException("Een bevestigingsgeheim moet 32 bytes bevatten");
         }
-        return cellAt(index).ack(messageId, Tags.fromToken(ackSecret));
+
+        synchronized (lock) {
+            Cell cell = cellAt(index);
+            byte[] ackHash = Tags.fromToken(ackSecret);
+
+            // schrijf geen ACK naar de wal als de message niet bestaat
+            if (!cell.hasAck(messageId, ackHash)) {
+                return false;
+            }
+
+            Operation operation = new Operation(OperationType.ACK, sequence+1, index, messageId, null, null, ackHash.clone());
+
+            try {
+                wal.append(operation);
+            } catch (IOException e) {
+                throw new IllegalStateException("Could not persist ACK operation", e);
+            }
+
+            boolean removed = cell.ack(messageId, ackHash);
+
+            if (!removed) {
+                throw new IllegalStateException("Entry disappeared during ACK");
+            }
+            sequence++;
+            return true;
+        }
     }
 
     @Override
@@ -97,6 +159,21 @@ public class BBServer implements BulletinBoard {
             count++;
         }
         return builder.toString();
+    }
+
+    private void applyOperation(Operation op) throws IOException {
+        try {
+            Cell cell = cellAt(op.index());
+            switch (op.type()) {
+                case ADD -> cell.add(
+                        new Entry(op.messageId(), op.value(), op.tag(), op.ackHash())
+                );
+
+                case ACK -> cell.ack(op.messageId(), op.ackHash());
+            }
+        } catch (WrongPartitionException e) {
+            throw new IOException("WAL contains an operation for the wrong partition");
+        }
     }
 
 
@@ -130,8 +207,12 @@ public class BBServer implements BulletinBoard {
         private final List<BBServer.Entry> entries = new ArrayList<>();
 
         private synchronized void add(BBServer.Entry candidate) {
-            //checken op dubbele entries met zelfde inhoud; als dubbele gevonden -> return
             for (BBServer.Entry existing : entries) {
+                // als dezelfde UUID -> operatie geen twee keer doen dus return
+                if (existing.id.equals(candidate.id)) {
+                    return;
+                }
+                //checken op dubbele entries met zelfde inhoud; als dubbele gevonden -> return
                 if (MessageDigest.isEqual(existing.tag, candidate.tag)
                         && Arrays.equals(existing.value, candidate.value)) {
                     return;
@@ -179,6 +260,11 @@ public class BBServer implements BulletinBoard {
                     && MessageDigest.isEqual(ackHash, entry.ackHash));
         }
 
+        private synchronized boolean hasAck(UUID messageID, byte[] ackHash){
+            return entries.stream().anyMatch(entry -> messageID.equals(entry.id)
+                    && MessageDigest.isEqual(ackHash, entry.ackHash));
+        }
+
         @Override
         public String toString() {
             StringBuilder builder = new StringBuilder();
@@ -197,10 +283,10 @@ public class BBServer implements BulletinBoard {
         private final byte[] ackHash;
 
 
-        private Entry(byte[] value, byte[] tag, byte[] ackHash) {
+        private Entry(UUID id, byte[] value, byte[] tag, byte[] ackHash) {
             this.value = value;
             this.tag = tag;
-            this.id = UUID.randomUUID();
+            this.id = id;
             this.ackHash = ackHash;
         }
 
