@@ -1,6 +1,4 @@
-import storage.Operation;
-import storage.OperationType;
-import storage.WriteAheadLog;
+import storage.*;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -28,7 +26,8 @@ public class BBServer implements BulletinBoard {
     private long sequence;
     private final Object lock = new Object();
 
-
+    private static final long SNAPSHOT_THRESHOLD = 64L * 1024 * 1024; // neem snapshot als wal > 64 MB
+    private final SnapshotStore snapshotStore;
 
     //OPMERKING: cellCount per server
     private BBServer(int cellCount, int partition, int partitions, int stubport) throws RemoteException, IOException {
@@ -46,11 +45,20 @@ public class BBServer implements BulletinBoard {
         Path logPath = Path.of(Config.env("DATA_DIR", "/app/data"), "partition-" + partition + ".wal");
         wal = new WriteAheadLog(logPath);
 
-        List<Operation> recovered = wal.recover();
+        snapshotStore = new SnapshotStore(Path.of(Config.env("DATA_DIR", "/app/data"), "partition-" + partition + ".snapshot"));
+        Snapshot snapshot = snapshotStore.load();
+
+        if (snapshot != null) {
+            restoreSnapshot(snapshot);
+        }
+
+        List<Operation> recovered = wal.recover(sequence);
+
         for (Operation op : recovered) {
             applyOperation(op);
+            sequence = op.sequence();
         }
-        sequence = recovered.isEmpty() ? 0 : recovered.get(recovered.size() - 1).sequence();
+
     }
 
     @Override
@@ -66,14 +74,14 @@ public class BBServer implements BulletinBoard {
                     OperationType.ADD, sequence+1, index, id, value.clone(), tag.clone(), ackHash.clone()
             );
 
+            if (tag.length != Tags.LENGTH_BYTES || ackHash.length != Tags.LENGTH_BYTES) {
+                throw new IllegalArgumentException("Een SHA-256-tag/bevestiging moet 32 bytes bevatten");
+            }
+
             try {
                 wal.append(operation);
             } catch (IOException e) {
                 throw new IllegalStateException("Could not persist ADD operation", e);
-            }
-
-            if (tag.length != Tags.LENGTH_BYTES || ackHash.length != Tags.LENGTH_BYTES) {
-                throw new IllegalArgumentException("Een SHA-256-tag/bevestiging moet 32 bytes bevatten");
             }
 
             // Kopieer arrays: de aanroeper mag opgeslagen gegevens niet achteraf wijzigen.
@@ -82,6 +90,8 @@ public class BBServer implements BulletinBoard {
 
             sequence++;
             requests.incrementAndGet();
+
+            maybeCreateSnapshot();
         }
 
 
@@ -128,6 +138,7 @@ public class BBServer implements BulletinBoard {
                 throw new IllegalStateException("Entry disappeared during ACK");
             }
             sequence++;
+            maybeCreateSnapshot();
             return true;
         }
     }
@@ -173,6 +184,56 @@ public class BBServer implements BulletinBoard {
             }
         } catch (WrongPartitionException e) {
             throw new IOException("WAL contains an operation for the wrong partition");
+        }
+    }
+
+    private Snapshot createSnapshot() {
+        synchronized (lock) {
+            List<Snapshot.SnapshotEntry> entries = new ArrayList<>();
+
+            for (int cellIndex = 0; cellIndex < cells.size(); cellIndex++) {
+                Cell cell = cells.get(cellIndex);
+
+                for (Entry entry : cell.snapshotEntries()) {
+                    int originalIndex = cellIndex * partitions + partition;
+
+                    entries.add(new Snapshot.SnapshotEntry(originalIndex, entry.id, entry.value.clone(), entry.tag.clone(), entry.ackHash.clone()));
+                }
+            }
+
+            return new Snapshot(sequence, entries);
+        }
+    }
+
+    private void restoreSnapshot(Snapshot snapshot) throws IOException {
+        for (Snapshot.SnapshotEntry saved : snapshot.entries()) {
+            try {
+                Cell cell = cellAt(saved.index());
+
+                cell.add(new Entry(saved.messageId(), saved.value().clone(), saved.tag().clone(), saved.ackHash().clone()));
+            } catch (WrongPartitionException e) {
+                throw new IOException("Snapshot contains an entry for the wrong partition", e);
+            }
+        }
+
+        sequence = snapshot.sequence();
+    }
+
+    private void maybeCreateSnapshot() {
+        try {
+            if (wal.size() >= SNAPSHOT_THRESHOLD) {
+                createAndCompactSnapshot();
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not create snapshot", e);
+        }
+    }
+
+    private void createAndCompactSnapshot() throws IOException {
+        synchronized (lock) {
+            Snapshot snapshot = createSnapshot();
+            snapshotStore.save(snapshot);
+            wal.compact(snapshot.sequence());
         }
     }
 
@@ -263,6 +324,10 @@ public class BBServer implements BulletinBoard {
         private synchronized boolean hasAck(UUID messageID, byte[] ackHash){
             return entries.stream().anyMatch(entry -> messageID.equals(entry.id)
                     && MessageDigest.isEqual(ackHash, entry.ackHash));
+        }
+
+        private synchronized List<BBServer.Entry> snapshotEntries() {
+            return new ArrayList<>(entries);
         }
 
         @Override
