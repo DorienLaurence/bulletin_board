@@ -1,5 +1,6 @@
 import java.io.IOException;
 import java.nio.file.Path;
+import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
@@ -22,13 +23,7 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
 
     private final AtomicLong requests = new AtomicLong();
 
-    private BBServer2(
-            int cellCount,
-            int replicaId,
-            int partitions,
-            Path dataDirectory
-    ) throws IOException {
-
+    private BBServer2(int cellCount, int replicaId, int partitions, Path dataDirectory) throws IOException {
         if (partitions <= 0) {
             throw new IllegalArgumentException(
                     "The number of partitions must be positive");
@@ -48,9 +43,11 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         for (int partition = 0; partition < partitions; partition++) {
             Path raftLogPath = dataDirectory.resolve("partition-" + partition + "-raft.log");
             Path raftStatePath = dataDirectory.resolve("partition-" + partition + "-raft.state");
+            Path raftProgressPath = dataDirectory.resolve("partition-" + partition + "-raft.progress");
 
             RaftLog raftLog = new RaftLog(raftLogPath);
             RaftStateStore stateStore = new RaftStateStore(raftStatePath);
+            RaftProgressStore progressStore = new RaftProgressStore(raftProgressPath);
 
             RaftNode node = new RaftNode(
                     replicaId,
@@ -58,6 +55,7 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
                     3,
                     raftLog,
                     stateStore,
+                    progressStore,
                     Map.of()
             );
 
@@ -101,17 +99,14 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         this.partitionReplicas = Map.copyOf(replicas);
 
         for (int partition = 0; partition < partitions; partition++) {
+            PartitionReplica application = partitionReplicas.get(partition);
+            RaftNode raftNode = raftNodes.get(partition);
 
-            PartitionReplica application =
-                    partitionReplicas.get(partition);
-
-            RaftNode raftNode =
-                    raftNodes.get(partition);
-
-            raftNode.setCommandApplier(
-                    (raftIndex, command) ->
-                            application.applyCommitted(raftIndex, command)
-            );
+            try {
+                raftNode.setCommandApplier((raftIndex, command) -> application.applyCommitted(raftIndex, command));
+            } catch (RemoteException e) {
+                throw new IOException("Failed to recover committed commands for partition " + partition, e);
+            }
         }
     }
 
@@ -316,6 +311,19 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         );
 
         instance.discoverRaftPeers(registryPort);
+
+        for (int partition = 0; partition < partitions; partition++) {
+            RaftNode node = instance.raftNodes.get(partition);
+
+            Log.info(
+                    "Replica %d, partition %d: term=%d, commitIndex=%d, lastApplied=%d",
+                    replicaId,
+                    partition,
+                    node.currentTerm(),
+                    node.commitIndex(),
+                    node.lastApplied()
+            );
+        }
 
         Log.info("Replica %d: Raft peer discovery completed", replicaId);
 

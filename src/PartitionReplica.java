@@ -441,73 +441,7 @@ public final class PartitionReplica implements AutoCloseable {
         }
     }
 
-    /*public void applyCommitted(long raftIndex, RaftCommand command) throws WrongPartitionException {
-        synchronized (lock) {
-            // Already applied before a restart or retry.
-            if (raftIndex <= sequence) {
-                return;
-            }
-
-            // We must apply commands in order.
-            if (raftIndex != sequence + 1) {
-                throw new IllegalStateException(
-                        "Out-of-order committed command: Raft index "
-                                + raftIndex + ", expected " + (sequence + 1)
-                );
-            }
-
-            Cell cell = cellAt(command.index());
-
-            Operation operation = new Operation(
-                    command.type(),
-                    sequence + 1,
-                    command.index(),
-                    command.messageId(),
-                    command.value(),
-                    command.tag(),
-                    command.ackHash()
-            );
-
-            try {
-                // Persist first, then modify the in-memory state.
-                wal.append(operation);
-            } catch (IOException e) {
-                throw new IllegalStateException(
-                        "Could not persist committed operation", e
-                );
-            }
-
-            switch (command.type()) {
-                case ADD -> cell.add(new Entry(
-                        command.messageId(),
-                        command.value(),
-                        command.tag(),
-                        command.ackHash()
-                ));
-
-                case ACK -> {
-                    boolean removed = cell.ack(
-                            command.messageId(),
-                            command.ackHash()
-                    );
-
-                    if (!removed) {
-                        throw new IllegalStateException(
-                                "Committed ACK refers to a missing message"
-                        );
-                    }
-                }
-            }
-
-            sequence++;
-
-            maybeCreateSnapshot();
-        }
-    }*/
-
-
-    public void applyCommitted(long raftIndex, RaftCommand command)
-            throws IOException {
+    public void applyCommitted(long raftIndex, RaftCommand command) throws IOException {
 
         if (raftIndex < 1) {
             throw new IllegalArgumentException("Invalid Raft index");
@@ -527,7 +461,7 @@ public final class PartitionReplica implements AutoCloseable {
                 );
             }
 
-            long nextSequence = sequence + 1;
+            //long nextSequence = sequence + 1;
 
             if (command.type() == OperationType.ADD) {
 
@@ -540,9 +474,15 @@ public final class PartitionReplica implements AutoCloseable {
                     throw new IOException("Invalid committed ADD command");
                 }
 
+                // If this ADD was already applied before a crash,
+                // do not append it to the application WAL again.
+                if (cell.containsMessageId(command.messageId())) {
+                    return;
+                }
+
                 Operation operation = new Operation(
                         OperationType.ADD,
-                        nextSequence,
+                        sequence + 1,
                         command.index(),
                         command.messageId(),
                         value,
@@ -560,6 +500,9 @@ public final class PartitionReplica implements AutoCloseable {
                         ackHash
                 ));
 
+                sequence++;
+                maybeCreateSnapshot();
+
             } else if (command.type() == OperationType.ACK) {
 
                 byte[] ackHash = command.ackHash();
@@ -568,29 +511,19 @@ public final class PartitionReplica implements AutoCloseable {
                     throw new IOException("Invalid committed ACK command");
                 }
 
-                // A committed ACK must refer to an existing message.
-                if (!cell.hasAck(command.messageId(), ackHash)) {
-                    throw new IOException(
-                            "Committed ACK refers to a missing message"
-                    );
-                }
+                if (cell.hasAck(command.messageId(), ackHash)) {
+                    Operation operation = new Operation(OperationType.ACK, sequence+1, command.index(), command.messageId(), null, null, ackHash);
 
-                Operation operation = new Operation(
-                        OperationType.ACK,
-                        nextSequence,
-                        command.index(),
-                        command.messageId(),
-                        null,
-                        null,
-                        ackHash
-                );
+                    wal.append(operation);
 
-                wal.append(operation);
+                    if (!cell.ack(command.messageId(), ackHash)) {
+                        throw new IOException("Failed to apply commited ACK");
+                    }
 
-                if (!cell.ack(command.messageId(), ackHash)) {
-                    throw new IOException(
-                            "Failed to apply committed ACK"
-                    );
+                    sequence++;
+                    maybeCreateSnapshot();
+                } else if (cell.containsMessageId(command.messageId())) {
+                    throw new IOException("Commited ACK hash does not match message");
                 }
 
             } else {
@@ -598,10 +531,6 @@ public final class PartitionReplica implements AutoCloseable {
                         "Unsupported command type: " + command.type()
                 );
             }
-
-            sequence++;
-
-            maybeCreateSnapshot();
         }
     }
 
@@ -709,15 +638,22 @@ public final class PartitionReplica implements AutoCloseable {
             );
         }
 
-        private synchronized boolean hasAck(
-                UUID messageId,
-                byte[] ackHash
-        ) {
+        private synchronized boolean hasAck(UUID messageId, byte[] ackHash) {
             return entries.stream().anyMatch(entry ->
                     messageId.equals(entry.id)
                             && MessageDigest.isEqual(
                             ackHash, entry.ackHash)
             );
+        }
+
+        public synchronized boolean containsMessageId(UUID messageId) {
+            for (Entry entry : entries) {
+                if (entry.id.equals(messageId)) {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private synchronized List<Entry> snapshotEntries() {

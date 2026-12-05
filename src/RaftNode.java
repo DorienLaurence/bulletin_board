@@ -37,6 +37,8 @@ public final class RaftNode {
 
     private CommittedCommandApplier commandApplier;
 
+    private final RaftProgressStore progressStore;
+
 
     public RaftNode(
             int replicaId,
@@ -44,6 +46,7 @@ public final class RaftNode {
             int replicaCount,
             RaftLog raftLog,
             RaftStateStore stateStore,
+            RaftProgressStore progressStore,
             Map<Integer, RaftPeer> peers
     ) {
         if (replicaCount < 1) {
@@ -65,6 +68,10 @@ public final class RaftNode {
         this.raftLog = Objects.requireNonNull(raftLog);
         this.stateStore = Objects.requireNonNull(stateStore);
         this.peers = Map.copyOf(peers);
+
+        this.progressStore = Objects.requireNonNull(progressStore);
+        this.commitIndex = progressStore.commitIndex();
+        this.lastApplied = progressStore.lastApplied();
     }
 
     public int replicaId() {
@@ -412,6 +419,7 @@ public final class RaftNode {
             );
 
             if (newCommitIndex > commitIndex) {
+                progressStore.setCommitIndex(newCommitIndex);
                 commitIndex = newCommitIndex;
                 applyCommittedEntries();
             }
@@ -568,14 +576,14 @@ public final class RaftNode {
     }
 
 
-    private synchronized void applyCommittedEntries()
-            throws RemoteException {
+    private synchronized void applyCommittedEntries() throws RemoteException {
+
+        if (commitIndex > raftLog.lastIndex()) {
+            throw new RemoteException("Persisted commit index exceeds Raft log length");
+        }
 
         if (commandApplier == null) {
-            throw new RemoteException(
-                    "No committed-command applier configured for partition "
-                            + partitionId
-            );
+            throw new RemoteException("No committed-command applier configured for partition " + partitionId);
         }
 
         while (lastApplied < commitIndex) {
@@ -593,6 +601,7 @@ public final class RaftNode {
             try {
                 commandApplier.apply(next, entry.command());
 
+                progressStore.setLastApplied(next);
                 lastApplied = next;
 
                 System.out.println(
@@ -612,8 +621,7 @@ public final class RaftNode {
 
 
 
-    private synchronized boolean advanceCommitIndex()
-            throws RemoteException {
+    private synchronized boolean advanceCommitIndex() throws RemoteException {
 
         if (role != Role.LEADER) {
             return false;
@@ -642,25 +650,30 @@ public final class RaftNode {
             int majority = replicaCount / 2 + 1;
 
             if (replicatedCount >= majority) {
-                commitIndex = index;
+                try {
+                    progressStore.setCommitIndex(index);
+                    commitIndex = index;
 
-                System.out.println(
-                        "Replica " + replicaId
-                                + " committed through index " + commitIndex
-                );
+                    System.out.println(
+                            "Replica " + replicaId
+                                    + " committed through index " + commitIndex
+                    );
 
-                applyCommittedEntries();
-                return true;
+                    applyCommittedEntries();
+                    return true;
+                } catch (IOException e) {
+                    throw new RuntimeException("Could not persist commit index", e);
+                }
             }
         }
 
         return false;
     }
 
-    public synchronized void setCommandApplier(
-            CommittedCommandApplier commandApplier) {
+    public synchronized void setCommandApplier(CommittedCommandApplier commandApplier) throws RemoteException {
 
         this.commandApplier = Objects.requireNonNull(commandApplier);
+        applyCommittedEntries();
     }
 
     public synchronized void setPeers(Map<Integer, RaftPeer> peers) {
@@ -676,8 +689,29 @@ public final class RaftNode {
     }
 
     public void close() throws IOException {
-        raftLog.close();
-        stateStore.close();
+        IOException failure = null;
+
+        try {
+            raftLog.close();
+        } catch (IOException e) {
+            failure = e;
+        }
+
+        try {
+            stateStore.close();
+        } catch (Exception e) {
+            if (failure == null) {
+                failure = new IOException(e);
+            } else {
+                failure.addSuppressed(e);
+            }
+        }
+
+        progressStore.close();
+
+        if (failure != null) {
+            throw failure;
+        }
     }
 
 
