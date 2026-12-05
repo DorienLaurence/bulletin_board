@@ -123,7 +123,7 @@ public class BBClient {
 
     static BulletinBoard lookup(String host, int port) throws RemoteException, NotBoundException {
         Registry registry = LocateRegistry.getRegistry(host, port);
-        return (BulletinBoard) registry.lookup(BBServer.BINDING);
+        return (BulletinBoard) registry.lookup(BBServer2.BINDING);
     }
 
 

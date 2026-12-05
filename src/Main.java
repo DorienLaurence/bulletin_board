@@ -6,7 +6,7 @@ public class Main {
     public static void main(String[] args) throws Exception {
         String role = Config.env("ROLE", "server");
         switch (role) {
-            case "server" -> BBServer.run();
+            case "server" -> BBServer2.run();
             case "client" -> BBClient.run();
             case "setup" -> {
                 if (args.length < 4) {

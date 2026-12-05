@@ -1,0 +1,293 @@
+import java.io.IOException;
+import java.nio.file.Path;
+import java.rmi.registry.LocateRegistry;
+import java.rmi.registry.Registry;
+import java.rmi.server.UnicastRemoteObject;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+public class BBServer2 implements BulletinBoard, AutoCloseable {
+
+    static final String BINDING = "BulletinBoardService";
+
+    private static Registry registry;
+    private static BBServer2 instance;
+
+    private final int replicaId;
+    private final int partitions;
+
+    private final Map<Integer, PartitionReplica> partitionReplicas;
+
+    private final AtomicLong requests = new AtomicLong();
+
+    private BBServer2(
+            int cellCount,
+            int replicaId,
+            int partitions,
+            Path dataDirectory
+    ) throws IOException {
+
+        if (partitions <= 0) {
+            throw new IllegalArgumentException(
+                    "The number of partitions must be positive");
+        }
+
+        if (replicaId < 0) {
+            throw new IllegalArgumentException(
+                    "REPLICA_ID must not be negative");
+        }
+
+        if (cellCount <= 0) {
+            throw new IllegalArgumentException(
+                    "The number of cells must be positive");
+        }
+
+        this.replicaId = replicaId;
+        this.partitions = partitions;
+
+        Map<Integer, PartitionReplica> replicas = new HashMap<>();
+
+        try {
+            // Every physical server hosts every logical partition.
+            for (int partition = 0;
+                 partition < partitions;
+                 partition++) {
+
+                PartitionReplica partitionReplica =
+                        new PartitionReplica(
+                                partition,
+                                partitions,
+                                cellCount,
+                                dataDirectory
+                        );
+
+                replicas.put(partition, partitionReplica);
+            }
+
+        } catch (IOException | RuntimeException e) {
+            // Close already-open WAL files if startup fails.
+            for (PartitionReplica replica : replicas.values()) {
+                try {
+                    replica.close();
+                } catch (IOException closeError) {
+                    e.addSuppressed(closeError);
+                }
+            }
+
+            throw e;
+        }
+
+        this.partitionReplicas = Map.copyOf(replicas);
+    }
+
+    /**
+     * Find the local partition replica responsible for a global index.
+     */
+    private PartitionReplica replicaFor(int index) {
+        if (index < 0) {
+            throw new IllegalArgumentException(
+                    "Cell index must not be negative");
+        }
+
+        int partition = Math.floorMod(index, partitions);
+
+        PartitionReplica replica = partitionReplicas.get(partition);
+
+        if (replica == null) {
+            throw new IllegalStateException(
+                    "No local replica for partition " + partition);
+        }
+
+        return replica;
+    }
+
+    @Override
+    public void add(
+            int index,
+            byte[] value,
+            byte[] tag,
+            byte[] ackHash
+    ) throws WrongPartitionException {
+
+        requests.incrementAndGet();
+
+        replicaFor(index).add(index, value, tag, ackHash);
+    }
+
+    @Override
+    public PeekedMessage get(
+            int index,
+            byte[] token
+    ) throws WrongPartitionException {
+
+        requests.incrementAndGet();
+
+        return replicaFor(index).get(index, token);
+    }
+
+    @Override
+    public boolean ack(
+            int index,
+            java.util.UUID messageId,
+            byte[] ackSecret
+    ) throws WrongPartitionException {
+
+        requests.incrementAndGet();
+
+        return replicaFor(index).ack(
+                index,
+                messageId,
+                ackSecret
+        );
+    }
+
+    /**
+     * Compatibility method for the existing BulletinBoard interface.
+     *
+     * A BBServer no longer represents one partition. It represents
+     * one physical replica process. Therefore this returns replicaId.
+     *
+     * Prefer renaming partition() to replicaId() in BulletinBoard
+     * and in the client code in a later interface cleanup.
+     */
+    @Override
+    public int partition() {
+        return replicaId;
+    }
+
+    public int replicaId() {
+        return replicaId;
+    }
+
+    public int partitionCount() {
+        return partitions;
+    }
+
+    public int getCellCount() {
+        // All partitions are currently configured with the same count.
+        return partitionReplicas.get(0).getCellCount();
+    }
+
+    @Override
+    public synchronized String toString() {
+        StringBuilder builder = new StringBuilder();
+
+        builder.append("BBServer replica ")
+                .append(replicaId)
+                .append("\n");
+
+        for (int partition = 0;
+             partition < partitions;
+             partition++) {
+
+            builder.append(partitionReplicas.get(partition));
+            builder.append("\n");
+        }
+
+        return builder.toString();
+    }
+
+    /**
+     * Start the RMI server.
+     */
+    static void run() throws Exception {
+
+        // One process ID per physical server.
+        int replicaId = Config.envInt("REPLICA_ID", 0);
+
+        int partitions = Config.envInt("PARTITIONS", 3);
+
+        int registryPort = Config.envInt("REGISTRY_PORT", 1099);
+
+        int stubPort = Config.envInt("EXPORT_PORT", 0);
+
+        int cellCount = Config.envInt("CELLCOUNT", 20);
+
+        Path dataDirectory = Path.of(
+                Config.env("DATA_DIR", "/app/data")
+        );
+
+        instance = new BBServer2(
+                cellCount,
+                replicaId,
+                partitions,
+                dataDirectory
+        );
+
+        registry = LocateRegistry.createRegistry(registryPort);
+
+        BulletinBoard stub =
+                (BulletinBoard) UnicastRemoteObject.exportObject(
+                        instance,
+                        stubPort
+                );
+
+        registry.rebind(BINDING, stub);
+
+        Log.info(
+                "Replica %d ready, hosting %d partitions, registry port %d",
+                replicaId,
+                partitions,
+                registryPort
+        );
+
+        Log.info("Stub handed to clients: %s", stub);
+
+        Runtime.getRuntime().addShutdownHook(
+                new Thread(() -> {
+                    try {
+                        instance.close();
+                    } catch (IOException e) {
+                        Log.info("Error closing server: %s", e.getMessage());
+                    }
+                })
+        );
+
+        while (true) {
+            Thread.sleep(10_000);
+
+            Log.info(
+                    "Replica %d: %d requests served",
+                    replicaId,
+                    instance.requests.get()
+            );
+
+            for (int partition = 0;
+                 partition < partitions;
+                 partition++) {
+
+                PartitionReplica replica =
+                        instance.partitionReplicas.get(partition);
+
+                Log.info(
+                        "Replica %d, partition %d: sequence %d",
+                        replicaId,
+                        partition,
+                        replica.getSequence()
+                );
+            }
+        }
+    }
+
+    @Override
+    public void close() throws IOException {
+        IOException failure = null;
+
+        for (PartitionReplica replica : partitionReplicas.values()) {
+            try {
+                replica.close();
+            } catch (IOException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
+
+        if (failure != null) {
+            throw failure;
+        }
+    }
+}

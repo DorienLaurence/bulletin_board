@@ -5,7 +5,8 @@ services:
     image: bulletinboard:1.0
     environment:
       ROLE: server
-      PARTITION: "0"
+      #PARTITION: "0"
+      REPLICA_ID: "0"
       PARTITIONS: "3"
       REGISTRY_PORT: "1099"
       EXPORT_PORT: "2099"
@@ -19,7 +20,8 @@ services:
     image: bulletinboard:1.0
     environment:
       ROLE: server
-      PARTITION: "1"
+      #PARTITION: "1"
+      REPLICA_ID: "1"
       PARTITIONS: "3"
       REGISTRY_PORT: "1099"
       EXPORT_PORT: "2099"
@@ -33,7 +35,8 @@ services:
     image: bulletinboard:1.0
     environment:
       ROLE: server
-      PARTITION: "2"
+      #PARTITION: "2"
+      REPLICA_ID: "2"
       PARTITIONS: "3"
       REGISTRY_PORT: "1099"
       EXPORT_PORT: "2099"
