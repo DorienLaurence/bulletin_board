@@ -4,6 +4,11 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ThreadLocalRandom;
 
 public final class RaftNode {
 
@@ -43,6 +48,17 @@ public final class RaftNode {
 
     private volatile CommandValidator commandValidator = command -> true;
 
+    private static final long HEARTBEAT_INTERVAL_MS = 100;
+    private static final long ELECTION_TIMEOUT_MIN_MS = 450;
+    private static final long ELECTION_TIMEOUT_MAX_MS = 750;
+    private static final long TIMER_CHECK_INTERVAL_MS = 25;
+
+    private final ScheduledExecutorService timerExecutor;
+
+    private boolean timersStarted = false;
+
+    private volatile long electionDeadlineNanos;
+    private volatile long heartbeatDeadlineNanos;
 
 
     public RaftNode(
@@ -77,6 +93,20 @@ public final class RaftNode {
         this.progressStore = Objects.requireNonNull(progressStore);
         this.commitIndex = progressStore.commitIndex();
         this.lastApplied = progressStore.lastApplied();
+
+        ThreadFactory threadFactory = task -> {
+            Thread thread = new Thread(
+                    task,
+                    "raft-timer-p" + partitionId + "-r" + replicaId
+            );
+            thread.setDaemon(true);
+            return thread;
+        };
+
+        this.timerExecutor = Executors.newScheduledThreadPool(
+                2,
+                threadFactory
+        );
     }
 
     public int replicaId() {
@@ -103,7 +133,7 @@ public final class RaftNode {
      * Handles a RequestVote RPC from another replica.
      */
     public synchronized RequestVoteResult requestVote(RequestVoteArgs args) throws RemoteException {
-        if (args.candidateId() >= replicaCount) {
+        if (args.candidateId() < 0 || args.candidateId() >= replicaCount) {
             return new RequestVoteResult(
                     stateStore.currentTerm(),
                     false
@@ -156,6 +186,8 @@ public final class RaftNode {
                 role = Role.FOLLOWER;
                 leaderId = -1;
 
+                resetElectionDeadline();
+
                 Log.info(
                         "Replica %d partition %d voted for replica %d in term %d",
                         replicaId,
@@ -188,20 +220,32 @@ public final class RaftNode {
      * This method is called locally when the election timeout expires.
      * For now, you can call it manually in a test.
      */
+
+
     public boolean startElection() throws RemoteException {
+        return startElection(false);
+    }
+
+    private boolean startElection(boolean requireExpiredDeadline) throws RemoteException {
 
         final long electionTerm;
         final RequestVoteArgs args;
 
         synchronized (this) {
 
+            // A heartbeat may have arrived after the timeout checker
+            // detected expiration. Recheck while holding the node lock.
+            if (requireExpiredDeadline &&
+                    (!timersStarted
+                            || role == Role.LEADER
+                            || System.nanoTime() < electionDeadlineNanos)) {
+                return false;
+            }
+
             try {
                 electionTerm = stateStore.currentTerm() + 1;
 
-                // Starting a new term resets the previous vote.
                 stateStore.setCurrentTerm(electionTerm);
-
-                // Vote for ourselves first.
                 stateStore.setVotedFor(replicaId);
 
             } catch (IOException e) {
@@ -213,6 +257,8 @@ public final class RaftNode {
             role = Role.CANDIDATE;
             leaderId = -1;
 
+            resetElectionDeadline();
+
             args = new RequestVoteArgs(
                     electionTerm,
                     replicaId,
@@ -220,6 +266,7 @@ public final class RaftNode {
                     raftLog.lastTerm()
             );
         }
+
 
         int votesReceived = 1; // Our own vote.
 
@@ -264,6 +311,8 @@ public final class RaftNode {
                         role = Role.FOLLOWER;
                         leaderId = -1;
 
+                        resetElectionDeadline();
+
                         return false;
                     }
 
@@ -305,6 +354,8 @@ public final class RaftNode {
 
                 role = Role.LEADER;
                 leaderId = replicaId;
+
+                heartbeatDeadlineNanos = System.nanoTime();
 
                 long initialNextIndex = raftLog.lastIndex() + 1;
 
@@ -353,8 +404,7 @@ public final class RaftNode {
     }
 
 
-    public synchronized AppendEntriesResult appendEntries(AppendEntriesArgs args)
-            throws RemoteException {
+    public synchronized AppendEntriesResult appendEntries(AppendEntriesArgs args) throws RemoteException {
 
         try {
             long currentTerm = stateStore.currentTerm();
@@ -369,10 +419,21 @@ public final class RaftNode {
                 stateStore.setCurrentTerm(args.term());
             }
 
+            // Reject invalid leader IDs.
+            if (args.leaderId() < 0 || args.leaderId() >= replicaCount) {
+                return new AppendEntriesResult(
+                        stateStore.currentTerm(),
+                        false
+                );
+            }
+
             // A valid AppendEntries request establishes the leader
             // for this term, even if the log consistency check fails.
             role = Role.FOLLOWER;
             leaderId = args.leaderId();
+
+            // Reset for both data replication and empty heartbeats.
+            resetElectionDeadline();
 
             // Check whether our log contains the preceding entry.
             if (args.prevLogIndex() > raftLog.lastIndex()) {
@@ -457,48 +518,49 @@ public final class RaftNode {
 
     public void sendHeartbeat() throws RemoteException {
 
-        Map<Integer, RaftPeer> peerSnapshot;
+        synchronized (proposalLock) {
 
-        synchronized (this) {
-            if (role != Role.LEADER) {
-                throw new IllegalStateException(
-                        "Only the leader can send heartbeats");
+            Map<Integer, RaftPeer> peerSnapshot;
+
+            synchronized (this) {
+                if (role != Role.LEADER) {
+                    return;
+                }
+
+                peerSnapshot = peers;
             }
 
-            peerSnapshot = peers;
-        }
+            for (Map.Entry<Integer, RaftPeer> entry :
+                    peerSnapshot.entrySet()) {
 
-        for (Map.Entry<Integer, RaftPeer> entry :
-                peerSnapshot.entrySet()) {
+                int peerId = entry.getKey();
 
-            int peerId = entry.getKey();
+                if (peerId == replicaId) {
+                    continue;
+                }
 
-            if (peerId == replicaId) {
-                continue;
-            }
+                try {
+                    boolean success =
+                            replicateToPeer(peerId, entry.getValue());
 
-            try {
-                boolean success =
-                        replicateToPeer(peerId, entry.getValue());
+                    Log.info(
+                            "Replication/heartbeat to replica %d: %s",
+                            peerId,
+                            success
+                    );
 
-                Log.info(
-                        "Replication/heartbeat to replica %d: %s",
-                        peerId,
-                        success
-                );
-
-            } catch (RemoteException e) {
-                Log.info(
-                        "Could not contact replica %d for partition %d",
-                        peerId,
-                        partitionId
-                );
+                } catch (RemoteException e) {
+                    Log.info(
+                            "Could not contact replica %d for partition %d",
+                            peerId,
+                            partitionId
+                    );
+                }
             }
         }
     }
 
-    private boolean replicateToPeer(int peerId, RaftPeer peer)
-            throws RemoteException {
+    private boolean replicateToPeer(int peerId, RaftPeer peer) throws RemoteException {
 
         // Retry with progressively earlier previous-log positions.
         while (true) {
@@ -546,8 +608,19 @@ public final class RaftNode {
                     leaderCommit
             );
 
+            long rpcStarted = System.nanoTime();
             AppendEntriesResult result = peer.appendEntries(args);
+            long rpcMillis = TimeUnit.NANOSECONDS.toMillis(
+                    System.nanoTime() - rpcStarted
+            );
 
+            Log.info(
+                    "AppendEntries RPC to replica %d took %d ms; success=%s, responseTerm=%d",
+                    peerId,
+                    rpcMillis,
+                    result.success(),
+                    result.term()
+            );
             synchronized (this) {
                 // Another RPC may have caused us to step down.
                 if (stateStore.currentTerm() != term ||
@@ -566,6 +639,7 @@ public final class RaftNode {
 
                     role = Role.FOLLOWER;
                     leaderId = -1;
+                    resetElectionDeadline();
                     return false;
                 }
 
@@ -843,17 +917,119 @@ public final class RaftNode {
         return leaderPeer.submitCommand(command);
     }
 
-/*    public boolean validateCommand(RaftCommand command)
-            throws Exception {
-
-        CommandPrecondition validator;
-
-        synchronized (this) {
-            validator = commandValidator;
+    /**
+     * Starts automatic election-timeout and heartbeat processing.
+     *
+     * Call this only after peer discovery has completed and setPeers()
+     * has installed the peers for this partition.
+     */
+    public synchronized void start() {
+        if (timersStarted) {
+            return;
         }
 
-        return validator.test();
-    }*/
+        timersStarted = true;
+
+        resetElectionDeadline();
+
+        heartbeatDeadlineNanos =
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
+                        HEARTBEAT_INTERVAL_MS
+                );
+
+        timerExecutor.scheduleAtFixedRate(
+                this::checkElectionTimeout,
+                TIMER_CHECK_INTERVAL_MS,
+                TIMER_CHECK_INTERVAL_MS,
+                TimeUnit.MILLISECONDS
+        );
+
+        timerExecutor.scheduleAtFixedRate(
+                this::checkHeartbeatTimeout,
+                TIMER_CHECK_INTERVAL_MS,
+                TIMER_CHECK_INTERVAL_MS,
+                TimeUnit.MILLISECONDS
+        );
+
+        Log.info(
+                "Started Raft timers for replica %d partition %d",
+                replicaId,
+                partitionId
+        );
+    }
+
+    private void resetElectionDeadline() {
+        long timeout = ThreadLocalRandom.current().nextLong(
+                ELECTION_TIMEOUT_MIN_MS,
+                ELECTION_TIMEOUT_MAX_MS + 1
+        );
+
+        electionDeadlineNanos =
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+    }
+
+    private void checkElectionTimeout() {
+        boolean timeoutExpired;
+
+        synchronized (this) {
+            timeoutExpired =
+                    timersStarted
+                            && role != Role.LEADER
+                            && System.nanoTime() >= electionDeadlineNanos;
+        }
+
+        if (timeoutExpired) {
+            try {
+                Log.info(
+                        "Election timeout on replica %d partition %d",
+                        replicaId,
+                        partitionId
+                );
+
+                startElection(true);
+
+            } catch (Exception e) {
+                Log.info(
+                        "Election attempt failed on replica %d partition %d: %s",
+                        replicaId,
+                        partitionId,
+                        e.getMessage()
+                );
+            }
+        }
+    }
+
+
+    private void checkHeartbeatTimeout() {
+        boolean heartbeatDue = false;
+
+        synchronized (this) {
+            if (role == Role.LEADER
+                    && timersStarted
+                    && System.nanoTime() >= heartbeatDeadlineNanos) {
+
+                heartbeatDeadlineNanos =
+                        System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
+                                HEARTBEAT_INTERVAL_MS
+                        );
+
+                heartbeatDue = true;
+            }
+        }
+
+        if (heartbeatDue) {
+            try {
+                sendHeartbeat();
+            } catch (Exception e) {
+                Log.info(
+                        "Heartbeat failed on replica %d partition %d: %s",
+                        replicaId,
+                        partitionId,
+                        e.getMessage()
+                );
+            }
+        }
+    }
 
 
     public synchronized void setCommandApplier(CommittedCommandApplier commandApplier) throws RemoteException {
@@ -881,6 +1057,7 @@ public final class RaftNode {
     }
 
     public void close() throws IOException {
+        timerExecutor.shutdownNow();
         IOException failure = null;
 
         try {

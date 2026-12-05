@@ -269,11 +269,9 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         String[] hosts = {"p0", "p1", "p2"};
 
         for (int partition = 0; partition < partitions; partition++) {
-
             Map<Integer, RaftPeer> peers = new HashMap<>();
 
             for (int replica = 0; replica < hosts.length; replica++) {
-
                 RaftPeer peer = null;
 
                 // Retry because other Docker containers may still be starting.
@@ -377,6 +375,10 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         );
 
         instance.discoverRaftPeers(registryPort);
+
+        for (RaftNode node : instance.raftNodes.values()) {
+            node.start();
+        }
 
         for (int partition = 0; partition < partitions; partition++) {
             RaftNode node = instance.raftNodes.get(partition);
