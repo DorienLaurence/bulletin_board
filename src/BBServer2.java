@@ -104,6 +104,18 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
 
             try {
                 raftNode.setCommandApplier((raftIndex, command) -> application.applyCommitted(raftIndex, command));
+                raftNode.setCommandValidator(command -> {
+
+                    if (command.type() != storage.OperationType.ACK) {
+                        return true;
+                    }
+
+                    return application.canAckHash(
+                            command.index(),
+                            command.messageId(),
+                            command.ackHash()
+                    );
+                });
             } catch (RemoteException e) {
                 throw new IOException("Failed to recover committed commands for partition " + partition, e);
             }
@@ -195,8 +207,6 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
 
         requests.incrementAndGet();
 
-        PartitionReplica application = replicaFor(index);
-
         int partition = Math.floorMod(index, partitions);
         RaftNode node = raftNodes.get(partition);
 
@@ -223,10 +233,7 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
                 ackHash
         );
 
-        return node.proposeCommand(
-                command,
-                () -> application.canAck(index, messageId, ackSecret)
-        );
+        return node.forwardCommand(command);
     }
 
 

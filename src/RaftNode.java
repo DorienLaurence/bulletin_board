@@ -41,6 +41,9 @@ public final class RaftNode {
 
     private final Object proposalLock = new Object();
 
+    private volatile CommandValidator commandValidator = command -> true;
+
+
 
     public RaftNode(
             int replicaId,
@@ -691,16 +694,13 @@ public final class RaftNode {
     }
 
 
-    public void proposeCommand(RaftCommand command)
+    public boolean proposeCommand(RaftCommand command)
             throws RemoteException {
 
-        boolean committed = proposeCommand(command, () -> true);
-
-        if (!committed) {
-            throw new RemoteException(
-                    "Command was not committed"
-            );
-        }
+        return proposeCommand(
+                command,
+                () -> commandValidator.validate(command)
+        );
     }
 
     public boolean proposeCommand(
@@ -818,8 +818,7 @@ public final class RaftNode {
         }
     }
 
-    public void forwardCommand(RaftCommand command)
-            throws RemoteException {
+    public boolean forwardCommand(RaftCommand command) throws RemoteException {
 
         RaftPeer leaderPeer;
         boolean isLeader;
@@ -832,8 +831,7 @@ public final class RaftNode {
         }
 
         if (isLeader) {
-            proposeCommand(command);
-            return;
+            return proposeCommand(command);
         }
 
         if (knownLeader < 0 || leaderPeer == null) {
@@ -842,8 +840,20 @@ public final class RaftNode {
             );
         }
 
-        leaderPeer.submitCommand(command);
+        return leaderPeer.submitCommand(command);
     }
+
+/*    public boolean validateCommand(RaftCommand command)
+            throws Exception {
+
+        CommandPrecondition validator;
+
+        synchronized (this) {
+            validator = commandValidator;
+        }
+
+        return validator.test();
+    }*/
 
 
     public synchronized void setCommandApplier(CommittedCommandApplier commandApplier) throws RemoteException {
@@ -854,6 +864,12 @@ public final class RaftNode {
 
     public synchronized void setPeers(Map<Integer, RaftPeer> peers) {
         this.peers = Map.copyOf(peers);
+    }
+
+    public synchronized void setCommandValidator(
+            CommandValidator validator
+    ) {
+        this.commandValidator = Objects.requireNonNull(validator);
     }
 
     public synchronized long commitIndex() {

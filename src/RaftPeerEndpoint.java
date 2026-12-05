@@ -1,5 +1,4 @@
 import java.rmi.RemoteException;
-import java.rmi.server.UnicastRemoteObject;
 
 public class RaftPeerEndpoint implements RaftPeer {
 
@@ -30,9 +29,8 @@ public class RaftPeerEndpoint implements RaftPeer {
     }
 
     @Override
-    public void submitCommand(RaftCommand command)
-            throws RemoteException {
-        node.proposeCommand(command);
+    public boolean submitCommand(RaftCommand command) throws RemoteException {
+        return node.proposeCommand(command);
     }
 
 }
