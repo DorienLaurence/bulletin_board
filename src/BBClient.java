@@ -27,16 +27,14 @@ public class BBClient {
     private final int saltLength=32;
 
     private final int totalCells;
-//    private final Map<String, PendingSend> pendingSends = new HashMap<>();
-//    private final Map<String, PendingAck> pendingAcks = new HashMap<>();
+
     private final List<ServerHandle> servers= new ArrayList<>();
     private static final HashMap<String,ClientChannels> contacts= new HashMap<>();
-    private static final String COMMANDS = "/send <contact> <message> | /read <contact> | /reload | /quit";
+    private static final String COMMANDS = "/send <contact> <message> | /read <contact> | /quit";
+    private final Path stateDirectory;
 
-
-    record ClientChannels(ChannelState send, ChannelState receive){ }
-//    private record PendingSend(String message, byte[] encrypted, byte[] ackHash,ChannelState nextState){}
-//    private record PendingAck(UUID id, MessagePacket packet, ChannelState nextState){}
+    //hou de message bij die verzonden werd en message die ontvangen werd
+    record ClientChannels(ChannelState send, ChannelState receive, byte[] pendingSend,  BulletinBoard.PeekedMessage pendingReceive){ }
 
     static final class ServerHandle {
         final String host;
@@ -92,8 +90,10 @@ public class BBClient {
         }
     }
 
-    public BBClient(String name, String serverList)  {
+    public BBClient(String name, String serverList, Path stateDirectory) {
         this.name=name;
+        this.stateDirectory = stateDirectory;
+
 
         for (String address: serverList.split(",",-1)) {
             ServerHandle server = new ServerHandle(address);
@@ -120,6 +120,26 @@ public class BBClient {
         }
     }
 
+    private synchronized void loadContact(String user, Path initialFile) throws IOException {
+        ChannelFiles.validateName(user);
+        Path saved = stateFile(user);
+        ClientChannels state = ChannelFiles.load(Files.notExists(saved) ? initialFile : saved);
+        Objects.checkIndex(state.send().index(), totalCells);
+        Objects.checkIndex(state.receive().index(), totalCells);
+
+        if (contacts.putIfAbsent(user, state) != null) {
+            throw new IllegalArgumentException("Contact bestaat al: " + user);
+        }
+    }
+    private Path stateFile(String user) {
+        return stateDirectory.resolve(user + ".properties");
+    }
+
+    private void saveContact(String user, ClientChannels state) throws IOException {
+        ChannelFiles.saveState(stateFile(user), state);
+        contacts.put(user, state);
+    }
+
     static BulletinBoard lookup(String host, int port) throws RemoteException, NotBoundException {
         Registry registry = LocateRegistry.getRegistry(host, port);
         return (BulletinBoard) registry.lookup(BBServer.BINDING);
@@ -144,15 +164,16 @@ public class BBClient {
 
 
     public synchronized void send(String message, String sendToUser) throws Exception {
+        if (!retrySend(sendToUser)) {
+            System.out.printf("[%s] Vorige verzending naar %s is nog in afwachting. Nieuw bericht niet aangenomen.%n", name, sendToUser);
+            return;
+        }
         ClientChannels contact = getClientChannelsUser(sendToUser);
         ChannelState sendState = contact.send();
 
         SecretKey secretKeySend= sendState.key();
         int indexSend= sendState.index();
         byte[] tokenSend= sendState.token();
-
-        int partition= partitionOf(indexSend);
-        ServerHandle server= servers.get(partition);
 
         SecureRandom random = new SecureRandom();
 
@@ -176,6 +197,38 @@ public class BBClient {
         //encrypteer
         byte[] encrypted =MessageCipher.encrypt(secretKeySend,combined, random);
 
+        //lokaal geencrypteerde message opslaan: hier kan je alle info uit halen om bij crash de toestand correct te herstellen.
+        saveContact(sendToUser, new ClientChannels(sendState, contact.receive, encrypted, contact.pendingReceive));
+        retrySend(sendToUser);
+    }
+
+    private ChannelState nextState(ChannelState current, MessagePacket packet) {
+        Objects.checkIndex(packet.nextIndex(), totalCells);
+        return new ChannelState(KeyDerivation.deriveKey(current.key(), packet.salt()), packet.nextIndex(), packet.nextToken());
+    }
+
+
+    public boolean retrySend(String sendToUser) throws InvalidAlgorithmParameterException, NoSuchPaddingException, IllegalBlockSizeException, NoSuchAlgorithmException, BadPaddingException, InvalidKeyException, IOException {
+        ClientChannels state = getClientChannelsUser(sendToUser);
+        byte[] encrypted = state.pendingSend();
+        if (encrypted == null) {
+            return true;
+        }
+
+        //oude sendState ophalen
+        ChannelState sendState = state.send();
+        SecretKey secretKeySend= sendState.key();
+        int indexSend= sendState.index();
+        byte[] tokenSend= sendState.token();
+
+        //nieuwe sendState uit packet afleiden
+        MessagePacket packet = MessagePacket.decode(MessageCipher.decrypt(sendState.key(), encrypted));
+        ChannelState next = nextState(sendState, packet);
+        byte[] ackSecret = packet.ackSecret();
+
+        int partition= partitionOf(indexSend);
+        ServerHandle server= servers.get(partition);
+
         System.out.println("Send message on index: "+ indexSend);
         //plaats op board en hash token & bevestiging
         try{
@@ -191,28 +244,28 @@ public class BBClient {
 
             // NOTE: UPDATE DE VOLGENDE STATE ENKEL ALS DE ADD GELUKT IS
             // genereer nieuwe symmetrische key
-            secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
-
-            sendState= new ChannelState(secretKeySend, nextIdx, nextToken);
-            contacts.put(sendToUser, new ClientChannels(sendState, contact.receive()));
-
-            System.out.printf(
-                    "[%s] SEND STATE UPDATED to=%s nextIndex=%d%n",
-                    name,
-                    sendToUser,
-                    nextIdx
-            );
+//            secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
+//
+//            sendState= new ChannelState(secretKeySend, nextIdx, nextToken);
+//            contacts.put(sendToUser, new ClientChannels(sendState, contact.receive(), null, null));
+//
+//            System.out.printf(
+//                    "[%s] SEND STATE UPDATED to=%s nextIndex=%d%n",
+//                    name,
+//                    sendToUser,
+//                    nextIdx
+//            );
         }
         catch(RemoteException e){
             server.invalidate();
             System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
-        }catch(NotBoundException e){
+        }catch(NotBoundException | WrongPartitionException e){
             server.invalidate();
         }catch(InterruptedException e ){
             Thread.currentThread().interrupt();
         }
-
-
+        saveContact(sendToUser, new ClientChannels(next, state.receive(), null, state.pendingReceive()));
+        return true;
     }
 
     public synchronized Optional<String> receive(String fromUser) throws Exception {
@@ -231,7 +284,21 @@ public class BBClient {
 
         try {
             BulletinBoard board= server.stub();
+            BulletinBoard.PeekedMessage pending = contact.pendingReceive();
+            if (pending == null) {
+                pending = board.get(receiveState.index(), receiveState.token());
+                if (pending == null) {
+                    return Optional.empty();
+                }
+            }
+            MessagePacket packet = MessagePacket.decode(MessageCipher.decrypt(receiveState.key(), pending.message()));
+
             optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));
+            ChannelState next = nextState(receiveState, packet);
+
+            if (pending == null) {
+                saveContact(fromUser, new ClientChannels(contact.send(), receiveState, contact.pendingSend(), pending));
+            }
 
             System.out.printf(
                     "[%s] GET from=%s index=%d result=%s%n",
@@ -274,6 +341,9 @@ public class BBClient {
             if(!board.ack(indexReceive,messageId, messagePacket.ackSecret())){
                 throw new IllegalStateException("Het bord heeft het opgehaalde bericht niet bevestigd.");
             }
+
+            saveContact(fromUser, new ClientChannels(contact.send(), nextIdx, contact.pendingSend(), null));
+
 
             // NOTE: UPDATE DE VOLGENDE STATE ENKEL ALS DE ADD GELUKT IS
             secretKeyReceive = KeyDerivation.deriveKey(secretKeyReceive, messagePacket.salt());
@@ -385,6 +455,7 @@ public class BBClient {
         BufferedReader input= new BufferedReader(new InputStreamReader(System.in));
 
         while(true){
+            System.out.println();
             System.out.print("> ");
             System.out.flush();
             String line= input.readLine();
@@ -405,7 +476,7 @@ public class BBClient {
                     addContact(user, ChannelFiles.load(contactsDirectory.resolve(user + ".properties")));
                     System.out.println("Contact toegevoegd: " + user);
                 } else if (!w[0].isEmpty()) {
-                    System.out.println("commands: /send <message> <toUser> | /read <fromUser> | quit");
+                    System.out.println(COMMANDS);
                 }
             }catch (Exception e) {
                 System.out.println("error: " + e);

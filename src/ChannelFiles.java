@@ -1,11 +1,17 @@
 import javax.crypto.spec.SecretKeySpec;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.List;
 import java.util.Properties;
+import java.util.UUID;
 
 final class ChannelFiles {
     private ChannelFiles() {}
@@ -85,10 +91,54 @@ final class ChannelFiles {
 
     static BBClient.ClientChannels load(Path file) throws IOException {
         Properties properties = new Properties();
-        try (var reader = Files.newBufferedReader(file)) {
+        try (BufferedReader reader = Files.newBufferedReader(file)) {
             properties.load(reader);
         }
-        return new BBClient.ClientChannels(read(properties, "send"), read(properties, "receive"));
+
+        Base64.Decoder decoder = Base64.getDecoder();
+        byte[] pendingSend = properties.containsKey("pending.send") ? decoder.decode(required(properties, "pending.send")) : null;
+
+        BulletinBoard.PeekedMessage pendingReceive = null;
+        if (properties.containsKey("pending.receive.id")) {
+            pendingReceive = new BulletinBoard.PeekedMessage(
+                    UUID.fromString(required(properties, "pending.receive.id")),
+                    decoder.decode(required(properties, "pending.receive.message")));
+        }
+
+        //return de sendState en receiveState en indien mogelijk pendingSend en pendingReceive
+        return new BBClient.ClientChannels(read(properties, "send"), read(properties, "receive"),pendingSend, pendingReceive);
+    }
+
+
+    static void saveState(Path file, BBClient.ClientChannels state) throws IOException {
+        Properties p = new Properties();
+        put(p, "send", state.send());
+        put(p, "receive", state.receive());
+
+        Base64.Encoder encoder = Base64.getEncoder();
+        if (state.pendingSend() != null) {
+            p.setProperty("pending.send", encoder.encodeToString(state.pendingSend()));
+        }
+
+        var pending = state.pendingReceive();
+        if (pending != null) {
+            p.setProperty("pending.receive.id", pending.id().toString());
+            p.setProperty("pending.receive.message", encoder.encodeToString(pending.message()));
+        }
+
+        Path directory = file.toAbsolutePath().getParent();
+        Files.createDirectories(directory);
+        Path temporary = Files.createTempFile(directory, "channel-", ".tmp");
+        try {
+            try (var channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+                p.store(Channels.newOutputStream(channel), "Actuele kanaaltoestand");
+                channel.force(true);
+            }
+            Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
     }
 
     private static ChannelState read(Properties properties, String direction) {
