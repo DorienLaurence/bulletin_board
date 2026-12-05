@@ -18,6 +18,7 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
     private final int partitions;
 
     private final Map<Integer, PartitionReplica> partitionReplicas;
+    private final Map<Integer, RaftNode> raftNodes;
 
     private final AtomicLong requests = new AtomicLong();
 
@@ -42,6 +43,28 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
             throw new IllegalArgumentException(
                     "The number of cells must be positive");
         }
+
+        Map<Integer, RaftNode> nodes = new HashMap<>();
+        for (int partition = 0; partition < partitions; partition++) {
+            Path raftLogPath = dataDirectory.resolve("partition-" + partition + "-raft.log");
+            Path raftStatePath = dataDirectory.resolve("partition-" + partition + "-raft.state");
+
+            RaftLog raftLog = new RaftLog(raftLogPath);
+            RaftStateStore stateStore = new RaftStateStore(raftStatePath);
+
+            RaftNode node = new RaftNode(
+                    replicaId,
+                    partition,
+                    3,
+                    raftLog,
+                    stateStore,
+                    Map.of()
+            );
+
+            nodes.put(partition, node);
+        }
+
+        this.raftNodes = Map.copyOf(nodes);
 
         this.replicaId = replicaId;
         this.partitions = partitions;
@@ -169,6 +192,65 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         return partitionReplicas.get(0).getCellCount();
     }
 
+    private void discoverRaftPeers(int registryPort) throws Exception {
+
+        String[] hosts = {"p0", "p1", "p2"};
+
+        for (int partition = 0; partition < partitions; partition++) {
+
+            Map<Integer, RaftPeer> peers = new HashMap<>();
+
+            for (int replica = 0; replica < hosts.length; replica++) {
+
+                RaftPeer peer = null;
+
+                // Retry because other Docker containers may still be starting.
+                for (int attempt = 0; attempt < 30; attempt++) {
+                    try {
+                        peer = RaftPeerDirectory.lookup(
+                                hosts[replica],
+                                registryPort,
+                                partition
+                        );
+
+                        RaftNodeInfo info = peer.identify();
+
+                        if (info.replicaId() != replica
+                                || info.partitionId() != partition) {
+                            throw new IllegalStateException(
+                                    "Unexpected Raft peer identity"
+                            );
+                        }
+
+                        break;
+
+                    } catch (Exception e) {
+                        if (attempt == 29) {
+                            throw new IllegalStateException(
+                                    "Could not discover replica " + replica
+                                            + " for partition " + partition,
+                                    e
+                            );
+                        }
+
+                        Thread.sleep(1000);
+                    }
+                }
+
+                peers.put(replica, peer);
+            }
+
+            raftNodes.get(partition).setPeers(peers);
+
+            Log.info(
+                    "Replica %d: discovered %d peers for partition %d",
+                    replicaId,
+                    peers.size(),
+                    partition
+            );
+        }
+    }
+
     @Override
     public synchronized String toString() {
         StringBuilder builder = new StringBuilder();
@@ -199,9 +281,7 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         int stubPort = Config.envInt("EXPORT_PORT", 0);
         int cellCount = Config.envInt("CELLCOUNT", 20);
 
-        Path dataDirectory = Path.of(
-                Config.env("DATA_DIR", "/app/data")
-        );
+        Path dataDirectory = Path.of(Config.env("DATA_DIR", "/app/data"));
 
         instance = new BBServer2(
                 cellCount,
@@ -214,7 +294,8 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
         registry.rebind(BINDING, stub);
 
-        RaftPeerServer raftPeerServer = new RaftPeerServer(registry, replicaId, partitions, stubPort);
+
+        RaftPeerServer raftPeerServer = new RaftPeerServer(registry, replicaId, partitions, stubPort, instance.raftNodes);
 
         Log.info(
                 "Replica %d ready, hosting %d partitions, registry port %d",
@@ -222,6 +303,10 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
                 partitions,
                 registryPort
         );
+
+        instance.discoverRaftPeers(registryPort);
+
+        Log.info("Replica %d: Raft peer discovery completed", replicaId);
 
         Log.info("Stub handed to clients: %s", stub);
 
@@ -269,6 +354,18 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         for (PartitionReplica replica : partitionReplicas.values()) {
             try {
                 replica.close();
+            } catch (IOException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
+
+        for (RaftNode node : raftNodes.values()) {
+            try {
+                node.close();
             } catch (IOException e) {
                 if (failure == null) {
                     failure = e;

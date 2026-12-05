@@ -4,4 +4,6 @@ import java.rmi.RemoteException;
 public interface RaftPeer extends Remote {
 
     RaftNodeInfo identify() throws RemoteException;
+
+    RequestVoteResult requestVote(RequestVoteArgs args) throws RemoteException;
 }

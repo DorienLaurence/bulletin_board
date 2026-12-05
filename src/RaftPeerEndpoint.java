@@ -1,15 +1,25 @@
+import java.rmi.RemoteException;
+import java.rmi.server.UnicastRemoteObject;
+
 public class RaftPeerEndpoint implements RaftPeer {
 
-    private final int replicaId;
-    private final int partitionId;
+    private final RaftNode node;
+//    private final int replicaId;
+//    private final int partitionId;
 
-    public RaftPeerEndpoint(int replicaId, int partitionId) {
-        this.replicaId = replicaId;
-        this.partitionId = partitionId;
+    public RaftPeerEndpoint(RaftNode node) throws RemoteException {
+        this.node = node;
+//        this.replicaId = node.replicaId();
+//        this.partitionId = node.partitionId();
     }
 
     @Override
     public RaftNodeInfo identify() {
-        return new RaftNodeInfo(replicaId, partitionId);
+        return new RaftNodeInfo(node.replicaId(), node.partitionId());
+    }
+
+    @Override
+    public RequestVoteResult requestVote(RequestVoteArgs args) throws RemoteException {
+        return node.requestVote(args);
     }
 }

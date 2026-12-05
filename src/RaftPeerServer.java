@@ -10,25 +10,33 @@ public class RaftPeerServer implements AutoCloseable {
 
     private final Registry registry;
 
-    private final Map<Integer, RaftPeerEndpoint> endpoints =
-            new HashMap<>();
+    private final Map<Integer, RaftPeerEndpoint> endpoints = new HashMap<>();
 
     public RaftPeerServer(
             Registry registry,
             int replicaId,
             int partitions,
-            int exportPort
+            int exportPort,
+            Map<Integer, RaftNode> raftNodes
     ) throws RemoteException {
 
         this.registry = registry;
 
         try {
             for (int partition = 0; partition < partitions; partition++) {
+                RaftNode node = raftNodes.get(partition);
 
-                String binding = bindingName(partition);
+                if (node == null) {
+                    throw new IllegalArgumentException("Missing RaftNode for partition " + partition);
+                }
 
-                RaftPeerEndpoint endpoint =
-                        new RaftPeerEndpoint(replicaId, partition);
+                if (node.replicaId() != replicaId || node.partitionId() != partition) {
+                    throw new IllegalArgumentException("RaftNode identity does not match partition " + partition);
+                }
+
+//                String binding = bindingName(partition);
+
+                RaftPeerEndpoint endpoint = new RaftPeerEndpoint(node);
 
                 // Keep track of the endpoint so it can be unexported
                 // if startup fails partway through.
@@ -40,7 +48,7 @@ public class RaftPeerServer implements AutoCloseable {
                                 exportPort
                         );
 
-                registry.rebind(binding, stub);
+                registry.rebind(RaftPeerServer.bindingName(partition), stub);
 
                 Log.info(
                         "Replica %d: registered Raft endpoint for partition %d",
@@ -68,8 +76,7 @@ public class RaftPeerServer implements AutoCloseable {
     public void close() throws RemoteException {
         RemoteException failure = null;
 
-        for (Map.Entry<Integer, RaftPeerEndpoint> entry
-                : endpoints.entrySet()) {
+        for (Map.Entry<Integer, RaftPeerEndpoint> entry : endpoints.entrySet()) {
 
             int partition = entry.getKey();
             RaftPeerEndpoint endpoint = entry.getValue();

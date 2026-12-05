@@ -95,6 +95,10 @@ public final class PartitionReplica implements AutoCloseable {
             }
         }
 
+        Path raftLogPath = dataDirectory.resolve("partition-" + partition + "-raft.log");
+        Path raftStatePath = dataDirectory.resolve("partition-" + partition + "-raft.state");
+
+
         Log.info(
                 "PartitionReplica %d/%d ready: %d cells, sequence %d",
                 partition,
@@ -443,6 +447,70 @@ public final class PartitionReplica implements AutoCloseable {
         }
     }
 
+    public void applyCommitted(long raftIndex, RaftCommand command) throws WrongPartitionException {
+        synchronized (lock) {
+            // Already applied before a restart or retry.
+            if (raftIndex <= sequence) {
+                return;
+            }
+
+            // We must apply commands in order.
+            if (raftIndex != sequence + 1) {
+                throw new IllegalStateException(
+                        "Out-of-order committed command: Raft index "
+                                + raftIndex + ", expected " + (sequence + 1)
+                );
+            }
+
+            Cell cell = cellAt(command.index());
+
+            Operation operation = new Operation(
+                    command.type(),
+                    sequence + 1,
+                    command.index(),
+                    command.messageId(),
+                    command.value(),
+                    command.tag(),
+                    command.ackHash()
+            );
+
+            try {
+                // Persist first, then modify the in-memory state.
+                wal.append(operation);
+            } catch (IOException e) {
+                throw new IllegalStateException(
+                        "Could not persist committed operation", e
+                );
+            }
+
+            switch (command.type()) {
+                case ADD -> cell.add(new Entry(
+                        command.messageId(),
+                        command.value(),
+                        command.tag(),
+                        command.ackHash()
+                ));
+
+                case ACK -> {
+                    boolean removed = cell.ack(
+                            command.messageId(),
+                            command.ackHash()
+                    );
+
+                    if (!removed) {
+                        throw new IllegalStateException(
+                                "Committed ACK refers to a missing message"
+                        );
+                    }
+                }
+            }
+
+            sequence++;
+
+            maybeCreateSnapshot();
+        }
+    }
+
     @Override
     public String toString() {
         synchronized (lock) {
@@ -462,13 +530,22 @@ public final class PartitionReplica implements AutoCloseable {
 
     @Override
     public void close() throws IOException {
-        wal.close();
+        IOException failure = null;
+        try {
+            wal.close();
+        } catch (IOException e) {
+            if (failure == null) {
+                failure = e;
+            } else {
+                failure.addSuppressed(e);
+            }
+        }
+
+        if (failure != null) {
+            throw failure;
+        }
     }
 
-    // ------------------------------------------------------------
-    // Cell and Entry were previously inner classes of BBServer.
-    // They now belong to one PartitionReplica.
-    // ------------------------------------------------------------
 
     private static final class Cell {
 
