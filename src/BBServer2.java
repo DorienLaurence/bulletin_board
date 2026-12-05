@@ -192,16 +192,11 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
      * Start the RMI server.
      */
     static void run() throws Exception {
-
         // One process ID per physical server.
         int replicaId = Config.envInt("REPLICA_ID", 0);
-
         int partitions = Config.envInt("PARTITIONS", 3);
-
         int registryPort = Config.envInt("REGISTRY_PORT", 1099);
-
         int stubPort = Config.envInt("EXPORT_PORT", 0);
-
         int cellCount = Config.envInt("CELLCOUNT", 20);
 
         Path dataDirectory = Path.of(
@@ -216,14 +211,10 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         );
 
         registry = LocateRegistry.createRegistry(registryPort);
-
-        BulletinBoard stub =
-                (BulletinBoard) UnicastRemoteObject.exportObject(
-                        instance,
-                        stubPort
-                );
-
+        BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
         registry.rebind(BINDING, stub);
+
+        RaftPeerServer raftPeerServer = new RaftPeerServer(registry, replicaId, partitions, stubPort);
 
         Log.info(
                 "Replica %d ready, hosting %d partitions, registry port %d",
@@ -237,8 +228,9 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         Runtime.getRuntime().addShutdownHook(
                 new Thread(() -> {
                     try {
+                        raftPeerServer.close();
                         instance.close();
-                    } catch (IOException e) {
+                    } catch (Exception e) {
                         Log.info("Error closing server: %s", e.getMessage());
                     }
                 })

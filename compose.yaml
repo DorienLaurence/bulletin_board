@@ -1,6 +1,6 @@
 services:
 
-  # ---- servers: one service per partition ---------------------------------
+  # ---- servers: one replica per service ---------------------------------
   p0:
     image: bulletinboard:1.0
     environment:
