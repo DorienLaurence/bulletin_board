@@ -1,5 +1,6 @@
 import java.io.IOException;
 import java.rmi.RemoteException;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.List;
@@ -27,6 +28,9 @@ public final class RaftNode {
 
     private volatile Role role = Role.FOLLOWER;
     private volatile int leaderId = -1;
+
+    private final Map<Integer, Long> nextIndex = new HashMap<>();
+    private final Map<Integer, Long> matchIndex = new HashMap<>();
 
     public RaftNode(
             int replicaId,
@@ -281,6 +285,20 @@ public final class RaftNode {
                 role = Role.LEADER;
                 leaderId = replicaId;
 
+                long initialNextIndex = raftLog.lastIndex() + 1;
+
+                nextIndex.clear();
+                matchIndex.clear();
+
+                for (int peerId : peers.keySet()) {
+                    if (peerId == replicaId) {
+                        continue;
+                    }
+
+                    nextIndex.put(peerId, initialNextIndex);
+                    matchIndex.put(peerId, 0L);
+                }
+
                 Log.info(
                         "Replica %d is LEADER for partition %d in term %d (%d/%d votes)",
                         replicaId,
@@ -390,9 +408,7 @@ public final class RaftNode {
 
 
     public void sendHeartbeat() throws RemoteException {
-        long term;
-        long lastIndex;
-        long lastTerm;
+
         Map<Integer, RaftPeer> peerSnapshot;
 
         synchronized (this) {
@@ -401,54 +417,134 @@ public final class RaftNode {
                         "Only the leader can send heartbeats");
             }
 
-            term = stateStore.currentTerm();
-            lastIndex = raftLog.lastIndex();
-            lastTerm = raftLog.lastTerm();
             peerSnapshot = peers;
         }
 
-        AppendEntriesArgs args = new AppendEntriesArgs(
-                term,
-                replicaId,
-                lastIndex,
-                lastTerm,
-                List.of(),
-                0
-        );
+        for (Map.Entry<Integer, RaftPeer> entry :
+                peerSnapshot.entrySet()) {
 
-        for (Map.Entry<Integer, RaftPeer> peer : peerSnapshot.entrySet()) {
-            if (peer.getKey() == replicaId) {
+            int peerId = entry.getKey();
+
+            if (peerId == replicaId) {
                 continue;
             }
 
             try {
-                AppendEntriesResult result =
-                        peer.getValue().appendEntries(args);
+                boolean success =
+                        replicateToPeer(peerId, entry.getValue());
 
-                if (result.term() > term) {
-                    synchronized (this) {
-                        if (result.term() > stateStore.currentTerm()) {
-                            stateStore.setCurrentTerm(result.term());
-                        }
+                Log.info(
+                        "Replication/heartbeat to replica %d: %s",
+                        peerId,
+                        success
+                );
 
-                        role = Role.FOLLOWER;
-                        leaderId = -1;
-                    }
-
-                    return;
-                }
-
-                Log.info("Heartbeat response from replica "
-                        + peer.getKey() + ": " + result.success());
-
-            } catch (IOException e) {
-                throw new RemoteException(
-                        "Failed to update term after heartbeat", e);
+            } catch (RemoteException e) {
+                Log.info(
+                        "Could not contact replica %d for partition %d",
+                        peerId,
+                        partitionId
+                );
             }
         }
     }
 
+    private boolean replicateToPeer(int peerId, RaftPeer peer)
+            throws RemoteException {
 
+        // Retry with progressively earlier previous-log positions.
+        while (true) {
+            final long term;
+            final long next;
+            final long prevIndex;
+            final long prevTerm;
+            final long commitIndex = 0;
+            final List<RaftLog.LogEntry> entries;
+
+            synchronized (this) {
+                if (role != Role.LEADER) {
+                    return false;
+                }
+
+                term = stateStore.currentTerm();
+
+                Long currentNext = nextIndex.get(peerId);
+                if (currentNext == null) {
+                    return false;
+                }
+
+                next = currentNext;
+                prevIndex = next - 1;
+                prevTerm = raftLog.termAt(prevIndex);
+
+                if (prevTerm < 0) {
+                    return false;
+                }
+
+                entries = raftLog.entriesFrom(next);
+            }
+
+            AppendEntriesArgs args = new AppendEntriesArgs(
+                    term,
+                    replicaId,
+                    prevIndex,
+                    prevTerm,
+                    entries,
+                    commitIndex
+            );
+
+            AppendEntriesResult result = peer.appendEntries(args);
+
+            synchronized (this) {
+                // Another RPC may have caused us to step down.
+                if (stateStore.currentTerm() != term ||
+                        role != Role.LEADER) {
+                    return false;
+                }
+
+                // A follower with a newer term takes precedence.
+                if (result.term() > term) {
+                    try {
+                        stateStore.setCurrentTerm(result.term());
+                    } catch (IOException e) {
+                        throw new RemoteException(
+                                "Could not persist newer term", e);
+                    }
+
+                    role = Role.FOLLOWER;
+                    leaderId = -1;
+                    return false;
+                }
+
+                if (result.success()) {
+                    long replicatedIndex =
+                            prevIndex + entries.size();
+
+                    matchIndex.put(peerId, replicatedIndex);
+                    nextIndex.put(peerId, replicatedIndex + 1);
+
+                    Log.info(
+                            "Replica %d replicated through index %d to replica %d",
+                            replicaId,
+                            replicatedIndex,
+                            peerId
+                    );
+
+                    return true;
+                }
+
+                // The follower's log did not match.
+                // Back up and retry with an earlier previous entry.
+                long current = nextIndex.get(peerId);
+
+                if (current <= 1) {
+                    return false;
+                }
+
+                nextIndex.put(peerId, current - 1);
+            }
+        }
+    }
 
     public synchronized void setPeers(Map<Integer, RaftPeer> peers) {
         this.peers = Map.copyOf(peers);
@@ -457,5 +553,59 @@ public final class RaftNode {
     public void close() throws IOException {
         raftLog.close();
         stateStore.close();
+    }
+
+
+    // FIXME: temporary method!
+    public int replicateCommandForTest(RaftCommand command)
+            throws RemoteException {
+
+        synchronized (this) {
+            if (role != Role.LEADER) {
+                throw new IllegalStateException(
+                        "Only the leader can replicate commands");
+            }
+
+            try {
+                // Persist the entry locally first.
+                raftLog.append(stateStore.currentTerm(), command);
+
+                Log.info(
+                        "Leader appended test command at index %d",
+                        raftLog.lastIndex()
+                );
+
+            } catch (IOException e) {
+                throw new RemoteException(
+                        "Could not append command to local Raft log", e);
+            }
+        }
+
+        int replicasWithEntry = 1; // Leader has the entry.
+
+        for (Map.Entry<Integer, RaftPeer> entry : peers.entrySet()) {
+            if (entry.getKey() == replicaId) {
+                continue;
+            }
+
+            try {
+                if (replicateToPeer(entry.getKey(), entry.getValue())) {
+                    replicasWithEntry++;
+                }
+            } catch (RemoteException e) {
+                Log.info(
+                        "Could not replicate to replica %d",
+                        entry.getKey()
+                );
+            }
+        }
+
+        Log.info(
+                "Test command replicated to %d/%d replicas",
+                replicasWithEntry,
+                replicaCount
+        );
+
+        return replicasWithEntry;
     }
 }
