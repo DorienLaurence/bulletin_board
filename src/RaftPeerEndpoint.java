@@ -29,4 +29,10 @@ public class RaftPeerEndpoint implements RaftPeer {
         return node.appendEntries(args);
     }
 
+    @Override
+    public void submitCommand(RaftCommand command)
+            throws RemoteException {
+        node.proposeCommand(command);
+    }
+
 }

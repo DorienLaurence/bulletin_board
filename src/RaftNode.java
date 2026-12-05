@@ -39,6 +39,8 @@ public final class RaftNode {
 
     private final RaftProgressStore progressStore;
 
+    private final Object proposalLock = new Object();
+
 
     public RaftNode(
             int replicaId,
@@ -183,7 +185,7 @@ public final class RaftNode {
      * This method is called locally when the election timeout expires.
      * For now, you can call it manually in a test.
      */
-    public boolean startElection() {
+    public boolean startElection() throws RemoteException {
 
         final long electionTerm;
         final RequestVoteArgs args;
@@ -284,6 +286,9 @@ public final class RaftNode {
             }
         }
 
+
+        boolean elected = false;
+
         synchronized (this) {
 
             if (stateStore.currentTerm() != electionTerm
@@ -321,19 +326,27 @@ public final class RaftNode {
                         replicaCount
                 );
 
-                return true;
+                elected = true;
+
+            } else {
+
+                Log.info(
+                        "Replica %d lost election for partition %d: %d/%d votes",
+                        replicaId,
+                        partitionId,
+                        votesReceived,
+                        replicaCount
+                );
             }
-
-            Log.info(
-                    "Replica %d lost election for partition %d: %d/%d votes",
-                    replicaId,
-                    partitionId,
-                    votesReceived,
-                    replicaCount
-            );
-
-            return false;
         }
+
+        // Important: send the heartbeat outside the synchronized block.
+        if (elected) {
+            sendHeartbeat();
+        }
+
+        return elected;
+
     }
 
 
@@ -389,6 +402,13 @@ public final class RaftNode {
 
                     RaftLog.LogEntry localEntry =
                             raftLog.entryAt(entry.index());
+
+                    if (entry.index() <= commitIndex) {
+                        throw new RemoteException(
+                                "Raft consistency violation: attempted to overwrite committed entry "
+                                        + entry.index()
+                        );
+                    }
 
                     // Same index but different term: remove the
                     // conflicting entry and everything after it.
@@ -669,6 +689,162 @@ public final class RaftNode {
 
         return false;
     }
+
+
+    public void proposeCommand(RaftCommand command)
+            throws RemoteException {
+
+        boolean committed = proposeCommand(command, () -> true);
+
+        if (!committed) {
+            throw new RemoteException(
+                    "Command was not committed"
+            );
+        }
+    }
+
+    public boolean proposeCommand(
+            RaftCommand command,
+            CommandPrecondition precondition
+    ) throws RemoteException {
+
+        Objects.requireNonNull(command);
+        Objects.requireNonNull(precondition);
+
+        synchronized (proposalLock) {
+
+            final long proposedIndex;
+
+            /*
+             * Validate and append locally.
+             *
+             * proposalLock serializes client proposals so that an ACK
+             * validation cannot race with another proposal on this node.
+             */
+            synchronized (this) {
+
+                if (role != Role.LEADER) {
+                    throw new RemoteException(
+                            "Replica " + replicaId
+                                    + " is not leader for partition "
+                                    + partitionId
+                                    + "; known leader is " + leaderId
+                    );
+                }
+
+                try {
+                    if (!precondition.test()) {
+                        return false;
+                    }
+
+                    raftLog.append(
+                            stateStore.currentTerm(),
+                            command
+                    );
+
+                    proposedIndex = raftLog.lastIndex();
+
+                    Log.info(
+                            "Replica %d appended client command at index %d for partition %d",
+                            replicaId,
+                            proposedIndex,
+                            partitionId
+                    );
+
+                } catch (RemoteException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new RemoteException(
+                            "Could not validate or append client command",
+                            e
+                    );
+                }
+            }
+
+            boolean committed;
+
+            /*
+             * Replicate the entry to the other replicas.
+             */
+            for (Map.Entry<Integer, RaftPeer> entry : peers.entrySet()) {
+
+                int peerId = entry.getKey();
+
+                if (peerId == replicaId) {
+                    continue;
+                }
+
+                try {
+                    replicateToPeer(peerId, entry.getValue());
+
+                } catch (RemoteException e) {
+                    Log.info(
+                            "Replica %d could not replicate command to replica %d",
+                            replicaId,
+                            peerId
+                    );
+                }
+            }
+
+            /*
+             * Check whether a majority has replicated the entry.
+             */
+            advanceCommitIndex();
+
+            synchronized (this) {
+                committed = commitIndex >= proposedIndex;
+            }
+
+            if (!committed) {
+                throw new RemoteException(
+                        "No majority available: command at Raft index "
+                                + proposedIndex + " was not committed"
+                );
+            }
+
+            /*
+             * Tell followers that the entry is committed.
+             */
+            sendHeartbeat();
+
+            Log.info(
+                    "Replica %d successfully committed client command at index %d for partition %d",
+                    replicaId,
+                    proposedIndex,
+                    partitionId
+            );
+
+            return true;
+        }
+    }
+
+    public void forwardCommand(RaftCommand command)
+            throws RemoteException {
+
+        RaftPeer leaderPeer;
+        boolean isLeader;
+        int knownLeader;
+
+        synchronized (this) {
+            isLeader = role == Role.LEADER;
+            knownLeader = leaderId;
+            leaderPeer = peers.get(knownLeader);
+        }
+
+        if (isLeader) {
+            proposeCommand(command);
+            return;
+        }
+
+        if (knownLeader < 0 || leaderPeer == null) {
+            throw new RemoteException(
+                    "Leader unknown for partition " + partitionId
+            );
+        }
+
+        leaderPeer.submitCommand(command);
+    }
+
 
     public synchronized void setCommandApplier(CommittedCommandApplier commandApplier) throws RemoteException {
 

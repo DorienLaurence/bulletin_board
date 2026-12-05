@@ -9,4 +9,6 @@ public interface RaftPeer extends Remote {
 
     AppendEntriesResult appendEntries(AppendEntriesArgs args) throws RemoteException;
 
+    void submitCommand(RaftCommand command) throws RemoteException;
+
 }

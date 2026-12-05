@@ -535,6 +535,32 @@ public final class PartitionReplica implements AutoCloseable {
     }
 
 
+    public boolean canAck(
+            int index,
+            UUID messageId,
+            byte[] ackSecret
+    ) throws WrongPartitionException {
+
+        if (messageId == null) {
+            throw new IllegalArgumentException("Message ID must not be null");
+        }
+
+        if (ackSecret == null || ackSecret.length != 32) {
+            throw new IllegalArgumentException(
+                    "ACK secret must be exactly 32 bytes"
+            );
+        }
+
+        byte[] ackHash = Tags.fromToken(ackSecret);
+
+        synchronized (lock) {
+            Cell cell = cellAt(index);
+            return cell.hasAck(messageId, ackHash);
+        }
+    }
+
+
+
     @Override
     public String toString() {
         synchronized (lock) {

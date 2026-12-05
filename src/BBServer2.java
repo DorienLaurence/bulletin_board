@@ -131,18 +131,48 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         return replica;
     }
 
+
     @Override
     public void add(
             int index,
             byte[] value,
             byte[] tag,
             byte[] ackHash
-    ) throws WrongPartitionException {
+    ) throws RemoteException, WrongPartitionException {
 
         requests.incrementAndGet();
 
-        replicaFor(index).add(index, value, tag, ackHash);
+        if (value == null || tag == null || ackHash == null) {
+            throw new IllegalArgumentException(
+                    "Message value, tag and ACK hash must not be null"
+            );
+        }
+
+        if (tag.length != 32 || ackHash.length != 32) {
+            throw new IllegalArgumentException(
+                    "Tag and ACK hash must be exactly 32 bytes"
+            );
+        }
+
+        int partition = Math.floorMod(index, partitions);
+
+        // Also validates that the index is nonnegative.
+        replicaFor(index);
+
+        RaftNode node = raftNodes.get(partition);
+
+        RaftCommand command = new RaftCommand(
+                storage.OperationType.ADD,
+                index,
+                java.util.UUID.randomUUID(),
+                value,
+                tag,
+                ackHash
+        );
+
+        node.forwardCommand(command);
     }
+
 
     @Override
     public PeekedMessage get(
@@ -155,21 +185,50 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         return replicaFor(index).get(index, token);
     }
 
+
     @Override
     public boolean ack(
             int index,
             java.util.UUID messageId,
             byte[] ackSecret
-    ) throws WrongPartitionException {
+    ) throws RemoteException, WrongPartitionException {
 
         requests.incrementAndGet();
 
-        return replicaFor(index).ack(
+        PartitionReplica application = replicaFor(index);
+
+        int partition = Math.floorMod(index, partitions);
+        RaftNode node = raftNodes.get(partition);
+
+        if (messageId == null) {
+            throw new IllegalArgumentException(
+                    "Message ID must not be null"
+            );
+        }
+
+        if (ackSecret == null || ackSecret.length != 32) {
+            throw new IllegalArgumentException(
+                    "ACK secret must be exactly 32 bytes"
+            );
+        }
+
+        byte[] ackHash = Tags.fromToken(ackSecret);
+
+        RaftCommand command = new RaftCommand(
+                storage.OperationType.ACK,
                 index,
                 messageId,
-                ackSecret
+                null,
+                null,
+                ackHash
+        );
+
+        return node.proposeCommand(
+                command,
+                () -> application.canAck(index, messageId, ackSecret)
         );
     }
+
 
     /**
      * Compatibility method for the existing BulletinBoard interface.
