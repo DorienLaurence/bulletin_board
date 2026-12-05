@@ -32,6 +32,12 @@ public final class RaftNode {
     private final Map<Integer, Long> nextIndex = new HashMap<>();
     private final Map<Integer, Long> matchIndex = new HashMap<>();
 
+    private long commitIndex = 0;
+    private long lastApplied = 0;
+
+    private CommittedCommandApplier commandApplier;
+
+
     public RaftNode(
             int replicaId,
             int partitionId,
@@ -398,8 +404,19 @@ public final class RaftNode {
                 raftLog.append(entry.term(), entry.command());
             }
 
-            return new AppendEntriesResult(
-                    stateStore.currentTerm(), true);
+            // Apply the leader's commit information.
+            // A follower cannot commit beyond its own last log index.
+            long newCommitIndex = Math.min(
+                    args.leaderCommit(),
+                    raftLog.lastIndex()
+            );
+
+            if (newCommitIndex > commitIndex) {
+                commitIndex = newCommitIndex;
+                applyCommittedEntries();
+            }
+
+            return new AppendEntriesResult(stateStore.currentTerm(), true);
 
         } catch (IOException e) {
             throw new RemoteException("AppendEntries failed", e);
@@ -458,7 +475,6 @@ public final class RaftNode {
             final long next;
             final long prevIndex;
             final long prevTerm;
-            final long commitIndex = 0;
             final List<RaftLog.LogEntry> entries;
 
             synchronized (this) {
@@ -484,13 +500,19 @@ public final class RaftNode {
                 entries = raftLog.entriesFrom(next);
             }
 
+            long leaderCommit;
+
+            synchronized (this) {
+                leaderCommit = commitIndex;
+            }
+
             AppendEntriesArgs args = new AppendEntriesArgs(
                     term,
                     replicaId,
                     prevIndex,
                     prevTerm,
                     entries,
-                    commitIndex
+                    leaderCommit
             );
 
             AppendEntriesResult result = peer.appendEntries(args);
@@ -517,10 +539,9 @@ public final class RaftNode {
                 }
 
                 if (result.success()) {
-                    long replicatedIndex =
-                            prevIndex + entries.size();
+                    long replicatedIndex = prevIndex + entries.size();
 
-                    matchIndex.put(peerId, replicatedIndex);
+                    matchIndex.put(peerId, Math.max(matchIndex.getOrDefault(peerId, 0L), replicatedIndex));
                     nextIndex.put(peerId, replicatedIndex + 1);
 
                     Log.info(
@@ -546,8 +567,112 @@ public final class RaftNode {
         }
     }
 
+
+    private synchronized void applyCommittedEntries()
+            throws RemoteException {
+
+        if (commandApplier == null) {
+            throw new RemoteException(
+                    "No committed-command applier configured for partition "
+                            + partitionId
+            );
+        }
+
+        while (lastApplied < commitIndex) {
+
+            long next = lastApplied + 1;
+
+            RaftLog.LogEntry entry = raftLog.entryAt(next);
+
+            if (entry == null) {
+                throw new RemoteException(
+                        "Missing Raft log entry at index " + next
+                );
+            }
+
+            try {
+                commandApplier.apply(next, entry.command());
+
+                lastApplied = next;
+
+                System.out.println(
+                        "Replica " + replicaId
+                                + " applied committed entry " + lastApplied
+                                + " for partition " + partitionId
+                );
+
+            } catch (Exception e) {
+                throw new RemoteException(
+                        "Failed to apply committed entry " + next,
+                        e
+                );
+            }
+        }
+    }
+
+
+
+    private synchronized boolean advanceCommitIndex()
+            throws RemoteException {
+
+        if (role != Role.LEADER) {
+            return false;
+        }
+
+        long currentTerm = stateStore.currentTerm();
+        long lastLogIndex = raftLog.lastIndex();
+
+        // Search backwards for the highest index that can be committed.
+        for (long index = lastLogIndex; index > commitIndex; index--) {
+
+            // Raft rule: a leader directly commits an entry from
+            // its current term only after replication to a majority.
+            if (raftLog.termAt(index) != currentTerm) {
+                continue;
+            }
+
+            int replicatedCount = 1; // The leader itself.
+
+            for (long peerMatchIndex : matchIndex.values()) {
+                if (peerMatchIndex >= index) {
+                    replicatedCount++;
+                }
+            }
+
+            int majority = replicaCount / 2 + 1;
+
+            if (replicatedCount >= majority) {
+                commitIndex = index;
+
+                System.out.println(
+                        "Replica " + replicaId
+                                + " committed through index " + commitIndex
+                );
+
+                applyCommittedEntries();
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public synchronized void setCommandApplier(
+            CommittedCommandApplier commandApplier) {
+
+        this.commandApplier = Objects.requireNonNull(commandApplier);
+    }
+
     public synchronized void setPeers(Map<Integer, RaftPeer> peers) {
         this.peers = Map.copyOf(peers);
+    }
+
+    public synchronized long commitIndex() {
+        return commitIndex;
+    }
+
+    public synchronized long lastApplied() {
+        return lastApplied;
     }
 
     public void close() throws IOException {
@@ -598,6 +723,20 @@ public final class RaftNode {
                         entry.getKey()
                 );
             }
+        }
+
+        boolean committed = advanceCommitIndex();
+
+        if (committed) {
+            Log.info(
+                    "Leader committed test command at index %d",
+                    raftLog.lastIndex()
+            );
+
+            // Send the updated leaderCommit to followers.
+            sendHeartbeat();
+        } else {
+            Log.info("Test command was replicated but not committed");
         }
 
         Log.info(

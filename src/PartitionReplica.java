@@ -3,13 +3,7 @@ import storage.*;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Base64;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
 
 /**
  * One local copy of one logical partition.
@@ -447,7 +441,7 @@ public final class PartitionReplica implements AutoCloseable {
         }
     }
 
-    public void applyCommitted(long raftIndex, RaftCommand command) throws WrongPartitionException {
+    /*public void applyCommitted(long raftIndex, RaftCommand command) throws WrongPartitionException {
         synchronized (lock) {
             // Already applied before a restart or retry.
             if (raftIndex <= sequence) {
@@ -509,7 +503,108 @@ public final class PartitionReplica implements AutoCloseable {
 
             maybeCreateSnapshot();
         }
+    }*/
+
+
+    public void applyCommitted(long raftIndex, RaftCommand command)
+            throws IOException {
+
+        if (raftIndex < 1) {
+            throw new IllegalArgumentException("Invalid Raft index");
+        }
+
+        Objects.requireNonNull(command, "command");
+
+        synchronized (lock) {
+            Cell cell;
+
+            try {
+                cell = cellAt(command.index());
+            } catch (WrongPartitionException e) {
+                throw new IOException(
+                        "Committed command belongs to another partition",
+                        e
+                );
+            }
+
+            long nextSequence = sequence + 1;
+
+            if (command.type() == OperationType.ADD) {
+
+                byte[] value = command.value();
+                byte[] tag = command.tag();
+                byte[] ackHash = command.ackHash();
+
+                if (value == null || tag == null || ackHash == null
+                        || tag.length != 32 || ackHash.length != 32) {
+                    throw new IOException("Invalid committed ADD command");
+                }
+
+                Operation operation = new Operation(
+                        OperationType.ADD,
+                        nextSequence,
+                        command.index(),
+                        command.messageId(),
+                        value,
+                        tag,
+                        ackHash
+                );
+
+                // Persist before changing the application state.
+                wal.append(operation);
+
+                cell.add(new Entry(
+                        command.messageId(),
+                        value,
+                        tag,
+                        ackHash
+                ));
+
+            } else if (command.type() == OperationType.ACK) {
+
+                byte[] ackHash = command.ackHash();
+
+                if (ackHash == null || ackHash.length != 32) {
+                    throw new IOException("Invalid committed ACK command");
+                }
+
+                // A committed ACK must refer to an existing message.
+                if (!cell.hasAck(command.messageId(), ackHash)) {
+                    throw new IOException(
+                            "Committed ACK refers to a missing message"
+                    );
+                }
+
+                Operation operation = new Operation(
+                        OperationType.ACK,
+                        nextSequence,
+                        command.index(),
+                        command.messageId(),
+                        null,
+                        null,
+                        ackHash
+                );
+
+                wal.append(operation);
+
+                if (!cell.ack(command.messageId(), ackHash)) {
+                    throw new IOException(
+                            "Failed to apply committed ACK"
+                    );
+                }
+
+            } else {
+                throw new IOException(
+                        "Unsupported command type: " + command.type()
+                );
+            }
+
+            sequence++;
+
+            maybeCreateSnapshot();
+        }
     }
+
 
     @Override
     public String toString() {

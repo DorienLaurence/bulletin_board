@@ -73,10 +73,7 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
 
         try {
             // Every physical server hosts every logical partition.
-            for (int partition = 0;
-                 partition < partitions;
-                 partition++) {
-
+            for (int partition = 0; partition < partitions; partition++) {
                 PartitionReplica partitionReplica =
                         new PartitionReplica(
                                 partition,
@@ -102,6 +99,20 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
         }
 
         this.partitionReplicas = Map.copyOf(replicas);
+
+        for (int partition = 0; partition < partitions; partition++) {
+
+            PartitionReplica application =
+                    partitionReplicas.get(partition);
+
+            RaftNode raftNode =
+                    raftNodes.get(partition);
+
+            raftNode.setCommandApplier(
+                    (raftIndex, command) ->
+                            application.applyCommitted(raftIndex, command)
+            );
+        }
     }
 
     /**
@@ -330,12 +341,8 @@ public class BBServer2 implements BulletinBoard, AutoCloseable {
                     instance.requests.get()
             );
 
-            for (int partition = 0;
-                 partition < partitions;
-                 partition++) {
-
-                PartitionReplica replica =
-                        instance.partitionReplicas.get(partition);
+            for (int partition = 0; partition < partitions; partition++) {
+                PartitionReplica replica = instance.partitionReplicas.get(partition);
 
                 Log.info(
                         "Replica %d, partition %d: sequence %d",
