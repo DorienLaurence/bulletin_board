@@ -2,6 +2,7 @@ import java.io.IOException;
 import java.rmi.RemoteException;
 import java.util.Map;
 import java.util.Objects;
+import java.util.List;
 
 public final class RaftNode {
 
@@ -303,6 +304,151 @@ public final class RaftNode {
             return false;
         }
     }
+
+
+    public synchronized AppendEntriesResult appendEntries(AppendEntriesArgs args)
+            throws RemoteException {
+
+        try {
+            long currentTerm = stateStore.currentTerm();
+
+            // Reject requests from an older-term leader.
+            if (args.term() < currentTerm) {
+                return new AppendEntriesResult(currentTerm, false);
+            }
+
+            // A newer term must be persisted before responding.
+            if (args.term() > currentTerm) {
+                stateStore.setCurrentTerm(args.term());
+            }
+
+            // A valid AppendEntries request establishes the leader
+            // for this term, even if the log consistency check fails.
+            role = Role.FOLLOWER;
+            leaderId = args.leaderId();
+
+            // Check whether our log contains the preceding entry.
+            if (args.prevLogIndex() > raftLog.lastIndex()) {
+                return new AppendEntriesResult(
+                        stateStore.currentTerm(), false);
+            }
+
+            long localPrevTerm = raftLog.termAt(args.prevLogIndex());
+
+            if (localPrevTerm != args.prevLogTerm()) {
+                return new AppendEntriesResult(
+                        stateStore.currentTerm(), false);
+            }
+
+            // Validate and append incoming entries.
+            boolean replacingSuffix = false;
+
+            long expectedIndex = args.prevLogIndex() + 1;
+
+            for (RaftLog.LogEntry entry : args.entries()) {
+                if (entry.index() != expectedIndex) {
+                    return new AppendEntriesResult(
+                            stateStore.currentTerm(), false);
+                }
+
+                expectedIndex++;
+
+                if (!replacingSuffix &&
+                        entry.index() <= raftLog.lastIndex()) {
+
+                    RaftLog.LogEntry localEntry =
+                            raftLog.entryAt(entry.index());
+
+                    // Same index but different term: remove the
+                    // conflicting entry and everything after it.
+                    if (localEntry.term() != entry.term()) {
+                        raftLog.truncateFrom(entry.index());
+                        replacingSuffix = true;
+                    } else {
+                        // Same index and term: retain the existing entry.
+                        continue;
+                    }
+                } else {
+                    replacingSuffix = true;
+                }
+
+                if (entry.index() != raftLog.lastIndex() + 1) {
+                    return new AppendEntriesResult(
+                            stateStore.currentTerm(), false);
+                }
+
+                raftLog.append(entry.term(), entry.command());
+            }
+
+            return new AppendEntriesResult(
+                    stateStore.currentTerm(), true);
+
+        } catch (IOException e) {
+            throw new RemoteException("AppendEntries failed", e);
+        }
+    }
+
+
+    public void sendHeartbeat() throws RemoteException {
+        long term;
+        long lastIndex;
+        long lastTerm;
+        Map<Integer, RaftPeer> peerSnapshot;
+
+        synchronized (this) {
+            if (role != Role.LEADER) {
+                throw new IllegalStateException(
+                        "Only the leader can send heartbeats");
+            }
+
+            term = stateStore.currentTerm();
+            lastIndex = raftLog.lastIndex();
+            lastTerm = raftLog.lastTerm();
+            peerSnapshot = peers;
+        }
+
+        AppendEntriesArgs args = new AppendEntriesArgs(
+                term,
+                replicaId,
+                lastIndex,
+                lastTerm,
+                List.of(),
+                0
+        );
+
+        for (Map.Entry<Integer, RaftPeer> peer : peerSnapshot.entrySet()) {
+            if (peer.getKey() == replicaId) {
+                continue;
+            }
+
+            try {
+                AppendEntriesResult result =
+                        peer.getValue().appendEntries(args);
+
+                if (result.term() > term) {
+                    synchronized (this) {
+                        if (result.term() > stateStore.currentTerm()) {
+                            stateStore.setCurrentTerm(result.term());
+                        }
+
+                        role = Role.FOLLOWER;
+                        leaderId = -1;
+                    }
+
+                    return;
+                }
+
+                Log.info("Heartbeat response from replica "
+                        + peer.getKey() + ": " + result.success());
+
+            } catch (IOException e) {
+                throw new RemoteException(
+                        "Failed to update term after heartbeat", e);
+            }
+        }
+    }
+
+
 
     public synchronized void setPeers(Map<Integer, RaftPeer> peers) {
         this.peers = Map.copyOf(peers);

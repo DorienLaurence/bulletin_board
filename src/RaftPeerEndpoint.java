@@ -22,4 +22,11 @@ public class RaftPeerEndpoint implements RaftPeer {
     public RequestVoteResult requestVote(RequestVoteArgs args) throws RemoteException {
         return node.requestVote(args);
     }
+
+    @Override
+    public AppendEntriesResult appendEntries(AppendEntriesArgs args)
+            throws RemoteException {
+        return node.appendEntries(args);
+    }
+
 }
