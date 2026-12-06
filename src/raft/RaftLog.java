@@ -1,3 +1,4 @@
+package raft;
 
 import java.io.*;
 import java.nio.ByteBuffer;
@@ -6,12 +7,6 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.zip.CRC32C;
 
-/**
- * Persistent Raft log.
- *
- * This log is separate from the application WriteAheadLog.
- * It stores Raft index, term, and command.
- */
 public final class RaftLog implements AutoCloseable {
 
     private static final int MAGIC = 0x52414654; // "RAFT"
@@ -42,22 +37,12 @@ public final class RaftLog implements AutoCloseable {
             Files.createDirectories(parent);
         }
 
-        channel = FileChannel.open(
-                path,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.READ,
-                StandardOpenOption.WRITE
-        );
+        channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
 
         recover();
     }
 
-    /**
-     * Append a new entry at the end of the log.
-     * The entry is forced to disk before this method returns.
-     */
-    public synchronized void append(long term, RaftCommand command)
-            throws IOException {
+    public synchronized void append(long term, RaftCommand command) throws IOException {
 
         long index = lastIndex() + 1;
 
@@ -77,24 +62,16 @@ public final class RaftLog implements AutoCloseable {
     }
 
     public synchronized long lastIndex() {
-        return entries.isEmpty()
-                ? 0
-                : entries.get(entries.size() - 1).index();
+        return entries.isEmpty() ? 0 : entries.get(entries.size() - 1).index();
     }
 
     public synchronized long lastTerm() {
-        return entries.isEmpty()
-                ? 0
-                : entries.get(entries.size() - 1).term();
+        return entries.isEmpty() ? 0 : entries.get(entries.size() - 1).term();
     }
 
-    /**
-     * Raft defines the term of the empty log (index 0) as 0.
-     */
+
     public synchronized long termAt(long index) {
-        if (index == 0) {
-            return 0;
-        }
+        if (index == 0) return 0;
 
         if (index < 0 || index > lastIndex()) {
             return -1;
@@ -111,92 +88,52 @@ public final class RaftLog implements AutoCloseable {
         return entries.get(Math.toIntExact(index - 1));
     }
 
-    /**
-     * Returns entries beginning at startIndex, inclusive.
-     */
     public synchronized List<LogEntry> entriesFrom(long startIndex) {
-        if (startIndex < 1) {
-            throw new IllegalArgumentException("startIndex must be >= 1");
-        }
+        if (startIndex < 1) throw new IllegalArgumentException("startIndex must be >= 1");
 
         if (startIndex > lastIndex()) {
             return List.of();
         }
 
-        return List.copyOf(
-                entries.subList(
-                        Math.toIntExact(startIndex - 1),
-                        entries.size()
-                )
-        );
+        return List.copyOf(entries.subList(Math.toIntExact(startIndex - 1), entries.size()));
     }
 
-    /**
-     * Delete entries starting at fromIndex, inclusive.
-     *
-     * Used when a follower receives conflicting entries from a leader.
-     */
-    public synchronized void truncateFrom(long fromIndex)
-            throws IOException {
+    public synchronized void truncateFrom(long fromIndex) throws IOException {
 
-        if (fromIndex < 1) {
-            throw new IllegalArgumentException("fromIndex must be >= 1");
-        }
+        if (fromIndex < 1) throw new IllegalArgumentException("fromIndex must be >= 1");
 
         if (fromIndex > lastIndex()) {
             return;
         }
 
-        entries.subList(
-                Math.toIntExact(fromIndex - 1),
-                entries.size()
-        ).clear();
+        entries.subList(Math.toIntExact(fromIndex - 1), entries.size()).clear();
 
         rewriteFile();
     }
 
-    /**
-     * Replace the local suffix beginning at fromIndex with the supplied
-     * entries. The supplied entries must have contiguous indexes.
-     */
-    public synchronized void replaceFrom(
-            long fromIndex,
-            List<LogEntry> replacement
-    ) throws IOException {
 
+    public synchronized void replaceFrom(long fromIndex, List<LogEntry> replacement) throws IOException {
         Objects.requireNonNull(replacement, "replacement");
-
-        if (fromIndex < 1) {
-            throw new IllegalArgumentException("fromIndex must be >= 1");
-        }
+        if (fromIndex < 1) throw new IllegalArgumentException("fromIndex must be >= 1");
 
         long expected = fromIndex;
 
         for (LogEntry entry : replacement) {
             if (entry.index() != expected) {
-                throw new IllegalArgumentException(
-                        "Non-contiguous replacement log"
-                );
+                throw new IllegalArgumentException("Non-contiguous replacement log");
             }
             expected++;
         }
 
         if (fromIndex <= lastIndex()) {
-            entries.subList(
-                    Math.toIntExact(fromIndex - 1),
-                    entries.size()
-            ).clear();
+            entries.subList(Math.toIntExact(fromIndex - 1), entries.size()).clear();
         }
 
         entries.addAll(replacement);
         rewriteFile();
     }
 
-    /**
-     * Read the complete file into memory.
-     * An incomplete final record is treated as a crash during append and
-     * truncated. A checksum or format error in a complete record is fatal.
-     */
+
     private void recover() throws IOException {
         entries.clear();
 
@@ -236,11 +173,7 @@ public final class RaftLog implements AutoCloseable {
             byte[] payload = payloadBuffer.array();
 
             ByteBuffer crcBuffer = ByteBuffer.allocate(Integer.BYTES);
-            readFully(
-                    channel,
-                    crcBuffer,
-                    position + Integer.BYTES + length
-            );
+            readFully(channel, crcBuffer, position + Integer.BYTES + length);
             crcBuffer.flip();
 
             int storedCrc = crcBuffer.getInt();
@@ -253,10 +186,7 @@ public final class RaftLog implements AutoCloseable {
             LogEntry entry = decode(payload);
 
             if (entry.index() != expectedIndex) {
-                throw new IOException(
-                        "Non-contiguous Raft log: expected index "
-                                + expectedIndex + ", got " + entry.index()
-                );
+                throw new IOException("Non-contiguous Raft log: expected index " + expectedIndex + ", got " + entry.index());
             }
 
             entries.add(entry);
@@ -291,25 +221,12 @@ public final class RaftLog implements AutoCloseable {
         channel.close();
 
         try {
-            Files.move(
-                    temp,
-                    path,
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE
-            );
+            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException e) {
-            Files.move(
-                    temp,
-                    path,
-                    StandardCopyOption.REPLACE_EXISTING
-            );
+            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
         }
 
-        channel = FileChannel.open(
-                path,
-                StandardOpenOption.READ,
-                StandardOpenOption.WRITE
-        );
+        channel = FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE);
 
         channel.position(channel.size());
     }
@@ -340,8 +257,7 @@ public final class RaftLog implements AutoCloseable {
     }
 
     private static LogEntry decode(byte[] payload) throws IOException {
-        try (DataInputStream in = new DataInputStream(
-                new ByteArrayInputStream(payload))) {
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(payload))) {
 
             int magic = in.readInt();
             int version = in.readInt();
@@ -354,22 +270,18 @@ public final class RaftLog implements AutoCloseable {
             long term = in.readLong();
 
             int commandLength = in.readInt();
-
             if (commandLength <= 0 || commandLength > in.available()) {
                 throw new IOException("Invalid Raft command length");
             }
 
             byte[] commandBytes = in.readNBytes(commandLength);
-
             if (in.available() != 0) {
                 throw new IOException("Trailing data in Raft log record");
             }
 
-            try (ObjectInputStream commandIn = new ObjectInputStream(
-                    new ByteArrayInputStream(commandBytes))) {
+            try (ObjectInputStream commandIn = new ObjectInputStream(new ByteArrayInputStream(commandBytes))) {
 
                 Object object = commandIn.readObject();
-
                 if (!(object instanceof RaftCommand command)) {
                     throw new IOException("Invalid Raft command type");
                 }
@@ -383,9 +295,7 @@ public final class RaftLog implements AutoCloseable {
     }
 
     private static ByteBuffer makeRecord(byte[] payload) {
-        ByteBuffer buffer = ByteBuffer.allocate(
-                Integer.BYTES + payload.length + Integer.BYTES
-        );
+        ByteBuffer buffer = ByteBuffer.allocate(Integer.BYTES + payload.length + Integer.BYTES);
 
         buffer.putInt(payload.length);
         buffer.put(payload);
@@ -401,11 +311,7 @@ public final class RaftLog implements AutoCloseable {
         return (int) crc.getValue();
     }
 
-    private static void readFully(
-            FileChannel channel,
-            ByteBuffer buffer,
-            long position
-    ) throws IOException {
+    private static void readFully(FileChannel channel, ByteBuffer buffer, long position) throws IOException {
 
         while (buffer.hasRemaining()) {
             int read = channel.read(buffer, position);

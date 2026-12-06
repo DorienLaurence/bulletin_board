@@ -1,3 +1,5 @@
+package raft;
+
 import java.io.IOException;
 import java.rmi.RemoteException;
 import java.util.HashMap;
@@ -25,10 +27,6 @@ public final class RaftNode {
     private final RaftLog raftLog;
     private final RaftStateStore stateStore;
 
-    /*
-     * Remote peers indexed by replica ID.
-     * This map must contain the other replicas in this partition.
-     */
     private volatile Map<Integer, RaftPeer> peers;
 
     private volatile Role role = Role.FOLLOWER;
@@ -61,26 +59,10 @@ public final class RaftNode {
     private volatile long heartbeatDeadlineNanos;
 
 
-    public RaftNode(
-            int replicaId,
-            int partitionId,
-            int replicaCount,
-            RaftLog raftLog,
-            RaftStateStore stateStore,
-            RaftProgressStore progressStore,
-            Map<Integer, RaftPeer> peers
-    ) {
-        if (replicaCount < 1) {
-            throw new IllegalArgumentException("Invalid replica count");
-        }
-
-        if (replicaId < 0 || replicaId >= replicaCount) {
-            throw new IllegalArgumentException("Invalid replica ID");
-        }
-
-        if (partitionId < 0) {
-            throw new IllegalArgumentException("Invalid partition ID");
-        }
+    public RaftNode(int replicaId, int partitionId, int replicaCount, RaftLog raftLog, RaftStateStore stateStore, RaftProgressStore progressStore, Map<Integer, RaftPeer> peers) {
+        if (replicaCount < 1) throw new IllegalArgumentException("Invalid replica count");
+        if (replicaId < 0 || replicaId >= replicaCount) throw new IllegalArgumentException("Invalid replica ID");
+        if (partitionId < 0) throw new IllegalArgumentException("Invalid partition ID");
 
         this.replicaId = replicaId;
         this.partitionId = partitionId;
@@ -95,18 +77,12 @@ public final class RaftNode {
         this.lastApplied = progressStore.lastApplied();
 
         ThreadFactory threadFactory = task -> {
-            Thread thread = new Thread(
-                    task,
-                    "raft-timer-p" + partitionId + "-r" + replicaId
-            );
+            Thread thread = new Thread(task, "raft-timer-p" + partitionId + "-r" + replicaId);
             thread.setDaemon(true);
             return thread;
         };
 
-        this.timerExecutor = Executors.newScheduledThreadPool(
-                2,
-                threadFactory
-        );
+        this.timerExecutor = Executors.newScheduledThreadPool(2, threadFactory);
     }
 
     public int replicaId() {
@@ -129,24 +105,15 @@ public final class RaftNode {
         return stateStore.currentTerm();
     }
 
-    /**
-     * Handles a RequestVote RPC from another replica.
-     */
     public synchronized RequestVoteResult requestVote(RequestVoteArgs args) throws RemoteException {
         if (args.candidateId() < 0 || args.candidateId() >= replicaCount) {
-            return new RequestVoteResult(
-                    stateStore.currentTerm(),
-                    false
-            );
+            return new RequestVoteResult(stateStore.currentTerm(), false);
         }
 
         try {
             // Reject requests from older terms.
             if (args.term() < stateStore.currentTerm()) {
-                return new RequestVoteResult(
-                        stateStore.currentTerm(),
-                        false
-                );
+                return new RequestVoteResult(stateStore.currentTerm(), false);
             }
 
             // A newer term means we must become a follower.
@@ -161,17 +128,11 @@ public final class RaftNode {
             long localLastTerm = raftLog.lastTerm();
             long localLastIndex = raftLog.lastIndex();
 
-            boolean candidateLogIsUpToDate =
-                    args.lastLogTerm() > localLastTerm
-                            ||
-                            (args.lastLogTerm() == localLastTerm
-                                    && args.lastLogIndex() >= localLastIndex);
+            boolean candidateLogIsUpToDate = args.lastLogTerm() > localLastTerm
+                    || (args.lastLogTerm() == localLastTerm && args.lastLogIndex() >= localLastIndex);
 
             if (!candidateLogIsUpToDate) {
-                return new RequestVoteResult(
-                        stateStore.currentTerm(),
-                        false
-                );
+                return new RequestVoteResult(stateStore.currentTerm(), false);
             }
 
             int votedFor = stateStore.votedFor();
@@ -188,38 +149,18 @@ public final class RaftNode {
 
                 resetElectionDeadline();
 
-                Log.info(
-                        "Replica %d partition %d voted for replica %d in term %d",
-                        replicaId,
-                        partitionId,
-                        args.candidateId(),
-                        stateStore.currentTerm()
-                );
+                System.out.println("Replica "+replicaId+" partition "+partitionId+" voted for replica "+args.candidateId()+" in term "+stateStore.currentTerm());
 
-                return new RequestVoteResult(
-                        stateStore.currentTerm(),
-                        true
-                );
+                return new RequestVoteResult(stateStore.currentTerm(), true);
             }
 
-            return new RequestVoteResult(
-                    stateStore.currentTerm(),
-                    false
+            return new RequestVoteResult(stateStore.currentTerm(), false
             );
 
         } catch (IOException e) {
-            throw new RemoteException(
-                    "Could not persist Raft voting state", e
-            );
+            throw new RemoteException("Could not persist Raft voting state", e);
         }
     }
-
-    /**
-     * Starts a new election.
-     *
-     * This method is called locally when the election timeout expires.
-     * For now, you can call it manually in a test.
-     */
 
 
     public boolean startElection() throws RemoteException {
@@ -235,10 +176,7 @@ public final class RaftNode {
 
             // A heartbeat may have arrived after the timeout checker
             // detected expiration. Recheck while holding the node lock.
-            if (requireExpiredDeadline &&
-                    (!timersStarted
-                            || role == Role.LEADER
-                            || System.nanoTime() < electionDeadlineNanos)) {
+            if (requireExpiredDeadline && (!timersStarted || role == Role.LEADER || System.nanoTime() < electionDeadlineNanos)) {
                 return false;
             }
 
@@ -249,9 +187,7 @@ public final class RaftNode {
                 stateStore.setVotedFor(replicaId);
 
             } catch (IOException e) {
-                throw new IllegalStateException(
-                        "Could not persist election state", e
-                );
+                throw new IllegalStateException("Could not persist election state", e);
             }
 
             role = Role.CANDIDATE;
@@ -259,23 +195,13 @@ public final class RaftNode {
 
             resetElectionDeadline();
 
-            args = new RequestVoteArgs(
-                    electionTerm,
-                    replicaId,
-                    raftLog.lastIndex(),
-                    raftLog.lastTerm()
-            );
+            args = new RequestVoteArgs(electionTerm, replicaId, raftLog.lastIndex(), raftLog.lastTerm());
         }
 
 
         int votesReceived = 1; // Our own vote.
 
-        Log.info(
-                "Replica %d partition %d starts election for term %d",
-                replicaId,
-                partitionId,
-                electionTerm
-        );
+        System.out.println("Replica "+replicaId+" partition "+partitionId+" starts election for term "+electionTerm);
 
         // Ask every other replica for its vote.
         for (Map.Entry<Integer, RaftPeer> entry : peers.entrySet()) {
@@ -294,8 +220,7 @@ public final class RaftNode {
 
                     // Another election or a higher term may have
                     // superseded this one while the RPC was in flight.
-                    if (stateStore.currentTerm() != electionTerm
-                            || role != Role.CANDIDATE) {
+                    if (stateStore.currentTerm() != electionTerm || role != Role.CANDIDATE) {
                         return false;
                     }
 
@@ -321,20 +246,10 @@ public final class RaftNode {
                     }
                 }
 
-                Log.info(
-                        "Replica %d received vote response from replica %d: %s",
-                        replicaId,
-                        peerId,
-                        result.voteGranted()
-                );
+                System.out.println("Replica "+replicaId+" received vote response from replica "+peerId+": "+result.voteGranted());
 
             } catch (RemoteException e) {
-                Log.info(
-                        "Replica %d could not contact replica %d for partition %d",
-                        replicaId,
-                        peerId,
-                        partitionId
-                );
+                System.out.println("Replica "+replicaId+" could not contact replica "+peerId+" for partition "+partitionId);
             }
         }
 
@@ -343,8 +258,7 @@ public final class RaftNode {
 
         synchronized (this) {
 
-            if (stateStore.currentTerm() != electionTerm
-                    || role != Role.CANDIDATE) {
+            if (stateStore.currentTerm() != electionTerm || role != Role.CANDIDATE) {
                 return false;
             }
 
@@ -371,30 +285,17 @@ public final class RaftNode {
                     matchIndex.put(peerId, 0L);
                 }
 
-                Log.info(
-                        "Replica %d is LEADER for partition %d in term %d (%d/%d votes)",
-                        replicaId,
-                        partitionId,
-                        electionTerm,
-                        votesReceived,
-                        replicaCount
-                );
+                System.out.println("Replica "+replicaId+" is LEADER for partition "+partitionId+" in term "+electionTerm
+                        + " ("+votesReceived+"/"+replicaCount+" votes)");
 
                 elected = true;
 
             } else {
 
-                Log.info(
-                        "Replica %d lost election for partition %d: %d/%d votes",
-                        replicaId,
-                        partitionId,
-                        votesReceived,
-                        replicaCount
-                );
+                System.out.println("Replica " + replicaId + " lost election for partition " + partitionId + ": " + votesReceived +"/" + replicaCount + " votes");
             }
         }
 
-        // Important: send the heartbeat outside the synchronized block.
         if (elected) {
             sendHeartbeat();
         }
@@ -405,7 +306,6 @@ public final class RaftNode {
 
 
     public synchronized AppendEntriesResult appendEntries(AppendEntriesArgs args) throws RemoteException {
-
         try {
             long currentTerm = stateStore.currentTerm();
 
@@ -421,10 +321,7 @@ public final class RaftNode {
 
             // Reject invalid leader IDs.
             if (args.leaderId() < 0 || args.leaderId() >= replicaCount) {
-                return new AppendEntriesResult(
-                        stateStore.currentTerm(),
-                        false
-                );
+                return new AppendEntriesResult(stateStore.currentTerm(), false);
             }
 
             // A valid AppendEntries request establishes the leader
@@ -437,15 +334,13 @@ public final class RaftNode {
 
             // Check whether our log contains the preceding entry.
             if (args.prevLogIndex() > raftLog.lastIndex()) {
-                return new AppendEntriesResult(
-                        stateStore.currentTerm(), false);
+                return new AppendEntriesResult(stateStore.currentTerm(), false);
             }
 
             long localPrevTerm = raftLog.termAt(args.prevLogIndex());
 
             if (localPrevTerm != args.prevLogTerm()) {
-                return new AppendEntriesResult(
-                        stateStore.currentTerm(), false);
+                return new AppendEntriesResult(stateStore.currentTerm(), false);
             }
 
             // Validate and append incoming entries.
@@ -455,23 +350,16 @@ public final class RaftNode {
 
             for (RaftLog.LogEntry entry : args.entries()) {
                 if (entry.index() != expectedIndex) {
-                    return new AppendEntriesResult(
-                            stateStore.currentTerm(), false);
+                    return new AppendEntriesResult(stateStore.currentTerm(), false);
                 }
 
                 expectedIndex++;
 
-                if (!replacingSuffix &&
-                        entry.index() <= raftLog.lastIndex()) {
-
-                    RaftLog.LogEntry localEntry =
-                            raftLog.entryAt(entry.index());
+                if (!replacingSuffix && entry.index() <= raftLog.lastIndex()) {
+                    RaftLog.LogEntry localEntry = raftLog.entryAt(entry.index());
 
                     if (entry.index() <= commitIndex) {
-                        throw new RemoteException(
-                                "Raft consistency violation: attempted to overwrite committed entry "
-                                        + entry.index()
-                        );
+                        throw new RemoteException("Raft consistency violation: attempted to overwrite committed entry " + entry.index());
                     }
 
                     // Same index but different term: remove the
@@ -488,8 +376,7 @@ public final class RaftNode {
                 }
 
                 if (entry.index() != raftLog.lastIndex() + 1) {
-                    return new AppendEntriesResult(
-                            stateStore.currentTerm(), false);
+                    return new AppendEntriesResult(stateStore.currentTerm(), false);
                 }
 
                 raftLog.append(entry.term(), entry.command());
@@ -497,10 +384,7 @@ public final class RaftNode {
 
             // Apply the leader's commit information.
             // A follower cannot commit beyond its own last log index.
-            long newCommitIndex = Math.min(
-                    args.leaderCommit(),
-                    raftLog.lastIndex()
-            );
+            long newCommitIndex = Math.min(args.leaderCommit(), raftLog.lastIndex());
 
             if (newCommitIndex > commitIndex) {
                 progressStore.setCommitIndex(newCommitIndex);
@@ -530,8 +414,7 @@ public final class RaftNode {
                 peerSnapshot = peers;
             }
 
-            for (Map.Entry<Integer, RaftPeer> entry :
-                    peerSnapshot.entrySet()) {
+            for (Map.Entry<Integer, RaftPeer> entry : peerSnapshot.entrySet()) {
 
                 int peerId = entry.getKey();
 
@@ -540,21 +423,16 @@ public final class RaftNode {
                 }
 
                 try {
-                    boolean success =
-                            replicateToPeer(peerId, entry.getValue());
+                    boolean success = replicateToPeer(peerId, entry.getValue());
 
-                    Log.info(
+                    /*Log.info(
                             "Replication/heartbeat to replica %d: %s",
                             peerId,
                             success
-                    );
+                    );*/
 
                 } catch (RemoteException e) {
-                    Log.info(
-                            "Could not contact replica %d for partition %d",
-                            peerId,
-                            partitionId
-                    );
+                    System.out.println("Could not contact replica " + peerId + " for partition " + partitionId);
                 }
             }
         }
@@ -599,32 +477,22 @@ public final class RaftNode {
                 leaderCommit = commitIndex;
             }
 
-            AppendEntriesArgs args = new AppendEntriesArgs(
-                    term,
-                    replicaId,
-                    prevIndex,
-                    prevTerm,
-                    entries,
-                    leaderCommit
-            );
+            AppendEntriesArgs args = new AppendEntriesArgs(term, replicaId, prevIndex, prevTerm, entries, leaderCommit);
 
             long rpcStarted = System.nanoTime();
             AppendEntriesResult result = peer.appendEntries(args);
-            long rpcMillis = TimeUnit.NANOSECONDS.toMillis(
-                    System.nanoTime() - rpcStarted
-            );
+            long rpcMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - rpcStarted);
 
-            Log.info(
+            /*Log.info(
                     "AppendEntries RPC to replica %d took %d ms; success=%s, responseTerm=%d",
                     peerId,
                     rpcMillis,
                     result.success(),
                     result.term()
-            );
+            );*/
             synchronized (this) {
                 // Another RPC may have caused us to step down.
-                if (stateStore.currentTerm() != term ||
-                        role != Role.LEADER) {
+                if (stateStore.currentTerm() != term || role != Role.LEADER) {
                     return false;
                 }
 
@@ -633,8 +501,7 @@ public final class RaftNode {
                     try {
                         stateStore.setCurrentTerm(result.term());
                     } catch (IOException e) {
-                        throw new RemoteException(
-                                "Could not persist newer term", e);
+                        throw new RemoteException("Could not persist newer term", e);
                     }
 
                     role = Role.FOLLOWER;
@@ -649,12 +516,12 @@ public final class RaftNode {
                     matchIndex.put(peerId, Math.max(matchIndex.getOrDefault(peerId, 0L), replicatedIndex));
                     nextIndex.put(peerId, replicatedIndex + 1);
 
-                    Log.info(
+                    /*Log.info(
                             "Replica %d replicated through index %d to replica %d",
                             replicaId,
                             replicatedIndex,
                             peerId
-                    );
+                    );*/
 
                     return true;
                 }
@@ -690,9 +557,7 @@ public final class RaftNode {
             RaftLog.LogEntry entry = raftLog.entryAt(next);
 
             if (entry == null) {
-                throw new RemoteException(
-                        "Missing Raft log entry at index " + next
-                );
+                throw new RemoteException("Missing Raft log entry at index " + next);
             }
 
             try {
@@ -701,17 +566,10 @@ public final class RaftNode {
                 progressStore.setLastApplied(next);
                 lastApplied = next;
 
-                System.out.println(
-                        "Replica " + replicaId
-                                + " applied committed entry " + lastApplied
-                                + " for partition " + partitionId
-                );
+                System.out.println("Replica " + replicaId + " applied committed entry " + lastApplied + " for partition " + partitionId);
 
             } catch (Exception e) {
-                throw new RemoteException(
-                        "Failed to apply committed entry " + next,
-                        e
-                );
+                throw new RemoteException("Failed to apply committed entry " + next, e);
             }
         }
     }
@@ -751,10 +609,7 @@ public final class RaftNode {
                     progressStore.setCommitIndex(index);
                     commitIndex = index;
 
-                    System.out.println(
-                            "Replica " + replicaId
-                                    + " committed through index " + commitIndex
-                    );
+                    System.out.println("Replica " + replicaId + " committed through index " + commitIndex);
 
                     applyCommittedEntries();
                     return true;
@@ -788,22 +643,10 @@ public final class RaftNode {
         synchronized (proposalLock) {
 
             final long proposedIndex;
-
-            /*
-             * Validate and append locally.
-             *
-             * proposalLock serializes client proposals so that an ACK
-             * validation cannot race with another proposal on this node.
-             */
             synchronized (this) {
 
                 if (role != Role.LEADER) {
-                    throw new RemoteException(
-                            "Replica " + replicaId
-                                    + " is not leader for partition "
-                                    + partitionId
-                                    + "; known leader is " + leaderId
-                    );
+                    throw new RemoteException("Replica " + replicaId + " is not leader for partition " + partitionId + "; known leader is " + leaderId);
                 }
 
                 try {
@@ -811,27 +654,21 @@ public final class RaftNode {
                         return false;
                     }
 
-                    raftLog.append(
-                            stateStore.currentTerm(),
-                            command
-                    );
+                    raftLog.append(stateStore.currentTerm(), command);
 
                     proposedIndex = raftLog.lastIndex();
 
-                    Log.info(
+                    /*Log.info(
                             "Replica %d appended client command at index %d for partition %d",
                             replicaId,
                             proposedIndex,
                             partitionId
-                    );
+                    );*/
 
                 } catch (RemoteException e) {
                     throw e;
                 } catch (Exception e) {
-                    throw new RemoteException(
-                            "Could not validate or append client command",
-                            e
-                    );
+                    throw new RemoteException("Could not validate or append client command", e);
                 }
             }
 
@@ -852,11 +689,7 @@ public final class RaftNode {
                     replicateToPeer(peerId, entry.getValue());
 
                 } catch (RemoteException e) {
-                    Log.info(
-                            "Replica %d could not replicate command to replica %d",
-                            replicaId,
-                            peerId
-                    );
+                    System.out.println("Replica " + replicaId+" could not replicate command to replica "+peerId);
                 }
             }
 
@@ -870,23 +703,17 @@ public final class RaftNode {
             }
 
             if (!committed) {
-                throw new RemoteException(
-                        "No majority available: command at Raft index "
-                                + proposedIndex + " was not committed"
-                );
+                throw new RemoteException("No majority available: command at Raft index " + proposedIndex + " was not committed");
             }
 
-            /*
-             * Tell followers that the entry is committed.
-             */
             sendHeartbeat();
 
-            Log.info(
-                    "Replica %d successfully committed client command at index %d for partition %d",
-                    replicaId,
-                    proposedIndex,
-                    partitionId
-            );
+//            Log.info(
+//                    "Replica %d successfully committed client command at index %d for partition %d",
+//                    replicaId,
+//                    proposedIndex,
+//                    partitionId
+//            );
 
             return true;
         }
@@ -909,20 +736,12 @@ public final class RaftNode {
         }
 
         if (knownLeader < 0 || leaderPeer == null) {
-            throw new RemoteException(
-                    "Leader unknown for partition " + partitionId
-            );
+            throw new RemoteException("Leader unknown for partition " + partitionId);
         }
 
         return leaderPeer.submitCommand(command);
     }
 
-    /**
-     * Starts automatic election-timeout and heartbeat processing.
-     *
-     * Call this only after peer discovery has completed and setPeers()
-     * has installed the peers for this partition.
-     */
     public synchronized void start() {
         if (timersStarted) {
             return;
@@ -932,69 +751,44 @@ public final class RaftNode {
 
         resetElectionDeadline();
 
-        heartbeatDeadlineNanos =
-                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
-                        HEARTBEAT_INTERVAL_MS
-                );
+        heartbeatDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HEARTBEAT_INTERVAL_MS);
 
-        timerExecutor.scheduleAtFixedRate(
-                this::checkElectionTimeout,
-                TIMER_CHECK_INTERVAL_MS,
-                TIMER_CHECK_INTERVAL_MS,
-                TimeUnit.MILLISECONDS
-        );
+        timerExecutor.scheduleAtFixedRate(this::checkElectionTimeout, TIMER_CHECK_INTERVAL_MS, TIMER_CHECK_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        timerExecutor.scheduleAtFixedRate(this::checkHeartbeatTimeout, TIMER_CHECK_INTERVAL_MS, TIMER_CHECK_INTERVAL_MS, TimeUnit.MILLISECONDS);
 
-        timerExecutor.scheduleAtFixedRate(
-                this::checkHeartbeatTimeout,
-                TIMER_CHECK_INTERVAL_MS,
-                TIMER_CHECK_INTERVAL_MS,
-                TimeUnit.MILLISECONDS
-        );
-
-        Log.info(
-                "Started Raft timers for replica %d partition %d",
-                replicaId,
-                partitionId
-        );
+//        Log.info(
+//                "Started Raft timers for replica %d partition %d",
+//                replicaId,
+//                partitionId
+//        );
     }
 
     private void resetElectionDeadline() {
-        long timeout = ThreadLocalRandom.current().nextLong(
-                ELECTION_TIMEOUT_MIN_MS,
-                ELECTION_TIMEOUT_MAX_MS + 1
-        );
+        long timeout = ThreadLocalRandom.current().nextLong(ELECTION_TIMEOUT_MIN_MS, ELECTION_TIMEOUT_MAX_MS + 1);
 
-        electionDeadlineNanos =
-                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+        electionDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
     }
 
     private void checkElectionTimeout() {
         boolean timeoutExpired;
 
         synchronized (this) {
-            timeoutExpired =
-                    timersStarted
-                            && role != Role.LEADER
-                            && System.nanoTime() >= electionDeadlineNanos;
+            timeoutExpired = timersStarted && role != Role.LEADER && System.nanoTime() >= electionDeadlineNanos;
         }
 
         if (timeoutExpired) {
             try {
-                Log.info(
-                        "Election timeout on replica %d partition %d",
-                        replicaId,
-                        partitionId
-                );
+//                Log.info(
+//                        "Election timeout on replica %d partition %d",
+//                        replicaId,
+//                        partitionId
+//                );
 
                 startElection(true);
 
             } catch (Exception e) {
-                Log.info(
-                        "Election attempt failed on replica %d partition %d: %s",
-                        replicaId,
-                        partitionId,
-                        e.getMessage()
-                );
+                System.out.println("Election attempt failed on replica " + replicaId + " partition " + partitionId+": "+e.getMessage());
+
             }
         }
     }
@@ -1004,14 +798,9 @@ public final class RaftNode {
         boolean heartbeatDue = false;
 
         synchronized (this) {
-            if (role == Role.LEADER
-                    && timersStarted
-                    && System.nanoTime() >= heartbeatDeadlineNanos) {
+            if (role == Role.LEADER && timersStarted && System.nanoTime() >= heartbeatDeadlineNanos) {
 
-                heartbeatDeadlineNanos =
-                        System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
-                                HEARTBEAT_INTERVAL_MS
-                        );
+                heartbeatDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HEARTBEAT_INTERVAL_MS);
 
                 heartbeatDue = true;
             }
@@ -1021,12 +810,7 @@ public final class RaftNode {
             try {
                 sendHeartbeat();
             } catch (Exception e) {
-                Log.info(
-                        "Heartbeat failed on replica %d partition %d: %s",
-                        replicaId,
-                        partitionId,
-                        e.getMessage()
-                );
+                System.out.println("Heartbeat failed on replica "+replicaId+" partition "+partitionId+": "+e.getMessage());
             }
         }
     }
@@ -1042,9 +826,7 @@ public final class RaftNode {
         this.peers = Map.copyOf(peers);
     }
 
-    public synchronized void setCommandValidator(
-            CommandValidator validator
-    ) {
+    public synchronized void setCommandValidator(CommandValidator validator) {
         this.commandValidator = Objects.requireNonNull(validator);
     }
 
@@ -1084,28 +866,26 @@ public final class RaftNode {
     }
 
 
-    // FIXME: temporary method!
+    // temporary method om te testen
     public int replicateCommandForTest(RaftCommand command)
             throws RemoteException {
 
         synchronized (this) {
             if (role != Role.LEADER) {
-                throw new IllegalStateException(
-                        "Only the leader can replicate commands");
+                throw new IllegalStateException("Only the leader can replicate commands");
             }
 
             try {
                 // Persist the entry locally first.
                 raftLog.append(stateStore.currentTerm(), command);
 
-                Log.info(
-                        "Leader appended test command at index %d",
-                        raftLog.lastIndex()
-                );
+//                Log.info(
+//                        "Leader appended test command at index %d",
+//                        raftLog.lastIndex()
+//                );
 
             } catch (IOException e) {
-                throw new RemoteException(
-                        "Could not append command to local Raft log", e);
+                throw new RemoteException("Could not append command to local Raft log", e);
             }
         }
 
@@ -1121,32 +901,32 @@ public final class RaftNode {
                     replicasWithEntry++;
                 }
             } catch (RemoteException e) {
-                Log.info(
-                        "Could not replicate to replica %d",
-                        entry.getKey()
-                );
+//                Log.info(
+//                        "Could not replicate to replica %d",
+//                        entry.getKey()
+//                );
             }
         }
 
         boolean committed = advanceCommitIndex();
 
         if (committed) {
-            Log.info(
-                    "Leader committed test command at index %d",
-                    raftLog.lastIndex()
-            );
+//            Log.info(
+//                    "Leader committed test command at index %d",
+//                    raftLog.lastIndex()
+//            );
 
             // Send the updated leaderCommit to followers.
             sendHeartbeat();
         } else {
-            Log.info("Test command was replicated but not committed");
+//            Log.info("Test command was replicated but not committed");
         }
 
-        Log.info(
-                "Test command replicated to %d/%d replicas",
-                replicasWithEntry,
-                replicaCount
-        );
+//        Log.info(
+//                "Test command replicated to %d/%d replicas",
+//                replicasWithEntry,
+//                replicaCount
+//        );
 
         return replicasWithEntry;
     }

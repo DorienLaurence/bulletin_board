@@ -1,11 +1,8 @@
+package raft;
+
 import java.io.Serializable;
 
-public record RequestVoteArgs(
-        long term,
-        int candidateId,
-        long lastLogIndex,
-        long lastLogTerm
-) implements Serializable {
+public record RequestVoteArgs(long term, int candidateId, long lastLogIndex, long lastLogTerm) implements Serializable {
 
     public RequestVoteArgs {
         if (term < 0) {

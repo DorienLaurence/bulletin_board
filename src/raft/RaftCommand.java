@@ -1,16 +1,11 @@
+package raft;
+
 import storage.OperationType;
 
 import java.io.Serializable;
 import java.util.UUID;
 
-public record RaftCommand(
-        OperationType type,
-        int index,
-        UUID messageId,
-        byte[] value,
-        byte[] tag,
-        byte[] ackHash
-) implements Serializable {
+public record RaftCommand(OperationType type, int index, UUID messageId, byte[] value, byte[] tag, byte[] ackHash) implements Serializable {
 
     public RaftCommand {
         if (type == null || messageId == null) {

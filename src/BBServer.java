@@ -1,4 +1,4 @@
-import storage.*;
+import raft.*;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -6,365 +6,326 @@ import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
-import java.security.MessageDigest;
-import java.util.*;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
-public class BBServer implements BulletinBoard {
+public class BBServer implements BulletinBoard, AutoCloseable {
 
-    static final String BINDING= "BulletinBoardService";
+    static final String BINDING = "BulletinBoardService";
+
     private static Registry registry;
     private static BBServer instance;
 
-    private final int partition;
+    private final int replicaId;
     private final int partitions;
 
-    private final List<BBServer.Cell> cells;
-    private final AtomicLong requests = new AtomicLong(); //TODO: voor in toekomst, load balancing
+    private final Map<Integer, PartitionReplica> partitionReplicas;
+    private final Map<Integer, RaftNode> raftNodes;
 
-    private final WriteAheadLog wal;
-    private long sequence;
-    private final Object lock = new Object();
+    private final AtomicLong requests = new AtomicLong();
 
-    private static final long SNAPSHOT_THRESHOLD = Config.envLong("SNAPSHOT_THRESHOLD", 64L * 1024 * 1024); // neem snapshot als wal > 64 MB
-    private final SnapshotStore snapshotStore;
+    private BBServer(int cellCount, int replicaId, int partitions, Path dataDirectory) throws IOException {
+        if (partitions <= 0) throw new IllegalArgumentException("The number of partitions must be positive");
+        if (replicaId < 0) throw new IllegalArgumentException("REPLICA_ID must not be negative");
+        if (cellCount <= 0) throw new IllegalArgumentException("The number of cells must be positive");
 
-    //OPMERKING: cellCount per server
-    private BBServer(int cellCount, int partition, int partitions, int stubport) throws RemoteException, IOException {
-        this.partition = partition;
-        this.partitions = partitions;
-        if (cellCount <= 0) {
-            throw new IllegalArgumentException("Het aantal cellen moet positief zijn");
-        }
-        List<BBServer.Cell> allocated = new ArrayList<>(cellCount);
-        for (int i = 0; i < cellCount; i++) {
-            allocated.add(new BBServer.Cell());
-        }
-        cells = List.copyOf(allocated);
+        // stell raft nodes op, voor elke partitie een log, state & progress file
+        Map<Integer, RaftNode> nodes = new HashMap<>();
+        for (int partition = 0; partition < partitions; partition++) {
+            Path raftLogPath = dataDirectory.resolve("partition-" + partition + "-raft.log");
+            Path raftStatePath = dataDirectory.resolve("partition-" + partition + "-raft.state");
+            Path raftProgressPath = dataDirectory.resolve("partition-" + partition + "-raft.progress");
 
-        Path logPath = Path.of(Config.env("DATA_DIR", "/app/data"), "partition-" + partition + ".wal");
-        wal = new WriteAheadLog(logPath);
+            RaftLog raftLog = new RaftLog(raftLogPath);
+            RaftStateStore stateStore = new RaftStateStore(raftStatePath);
+            RaftProgressStore progressStore = new RaftProgressStore(raftProgressPath);
 
-        snapshotStore = new SnapshotStore(Path.of(Config.env("DATA_DIR", "/app/data"), "partition-" + partition + ".snapshot"));
-        Snapshot snapshot = snapshotStore.load();
-
-        if (snapshot != null) {
-            restoreSnapshot(snapshot);
-        }
-
-        List<Operation> recovered = wal.recover(sequence);
-
-        for (Operation op : recovered) {
-            applyOperation(op);
-            sequence = op.sequence();
-        }
-
-    }
-
-    @Override
-    public  void add(int index, byte[] value, byte[] tag, byte[] ackHash) throws WrongPartitionException {
-        Objects.requireNonNull(value, "value mag niet null zijn");
-        Objects.requireNonNull(tag, "tag mag niet null zijn");
-        Objects.requireNonNull(ackHash, "ackHash mag niet null zijn");
-
-        synchronized (lock) {
-            Cell cell = cellAt(index);
-            UUID id = UUID.randomUUID();
-            Operation operation = new Operation(
-                    OperationType.ADD, sequence+1, index, id, value.clone(), tag.clone(), ackHash.clone()
+            RaftNode node = new RaftNode(
+                    replicaId,
+                    partition,
+                    3,
+                    raftLog,
+                    stateStore,
+                    progressStore,
+                    Map.of()
             );
 
-            if (tag.length != Tags.LENGTH_BYTES || ackHash.length != Tags.LENGTH_BYTES) {
-                throw new IllegalArgumentException("Een SHA-256-tag/bevestiging moet 32 bytes bevatten");
-            }
-
-            try {
-                wal.append(operation);
-            } catch (IOException e) {
-                throw new IllegalStateException("Could not persist ADD operation", e);
-            }
-
-            // Kopieer arrays: de aanroeper mag opgeslagen gegevens niet achteraf wijzigen.
-            System.out.println("Plaats message op: "+ index);
-            cell.add(new Entry(id, value.clone(), tag.clone(), ackHash.clone()));
-
-            sequence++;
-            requests.incrementAndGet();
-
-            maybeCreateSnapshot();
+            nodes.put(partition, node);
         }
 
+        this.raftNodes = Map.copyOf(nodes);
 
+        this.replicaId = replicaId;
+        this.partitions = partitions;
+
+        Map<Integer, PartitionReplica> replicas = new HashMap<>();
+        try {
+            // elke server (proces / container) host elke partitie
+            for (int partition = 0; partition < partitions; partition++) {
+                PartitionReplica partitionReplica = new PartitionReplica(partition, partitions, cellCount, dataDirectory);
+                replicas.put(partition, partitionReplica);
+            }
+
+        } catch (IOException | RuntimeException e) {
+            // Close already-open WAL files if startup fails.
+            for (PartitionReplica replica : replicas.values()) {
+                try {
+                    replica.close();
+                } catch (IOException closeError) {
+                    e.addSuppressed(closeError);
+                }
+            }
+
+            throw e;
+        }
+
+        this.partitionReplicas = Map.copyOf(replicas);
+
+
+        for (int partition = 0; partition < partitions; partition++) {
+            PartitionReplica application = partitionReplicas.get(partition);
+            RaftNode raftNode = raftNodes.get(partition);
+
+            try {
+                raftNode.setCommandApplier((raftIndex, command) -> application.applyCommitted(raftIndex, command));
+                raftNode.setCommandValidator(command -> {
+                    if (command.type() != storage.OperationType.ACK) {
+                        return true;
+                    }
+
+                    return application.canAckHash(command.index(), command.messageId(), command.ackHash());
+                });
+
+            } catch (RemoteException e) {
+                throw new IOException("Failed to recover committed commands for partition " + partition, e);
+            }
+        }
     }
 
+    /**
+     * Find the local partition replica responsible for a global index.
+     */
+    private PartitionReplica replicaFor(int index) {
+        if (index < 0) {
+            throw new IllegalArgumentException("Cell index must not be negative");
+        }
+
+        int partition = Math.floorMod(index, partitions);
+        PartitionReplica replica = partitionReplicas.get(partition);
+
+        if (replica == null) {
+            throw new IllegalStateException("No local replica for partition " + partition);
+        }
+
+        return replica;
+    }
+
+
+    @Override
+    public void add(int index, byte[] value, byte[] tag, byte[] ackHash) throws RemoteException, WrongPartitionException {
+        requests.incrementAndGet();
+
+        if (value == null || tag == null || ackHash == null) throw new IllegalArgumentException("Message value, tag and ACK hash must not be null");
+        if (tag.length != 32 || ackHash.length != 32) throw new IllegalArgumentException("Tag and ACK hash must be exactly 32 bytes");
+
+
+        int partition = Math.floorMod(index, partitions);
+        replicaFor(index);
+
+        RaftNode node = raftNodes.get(partition);
+
+        RaftCommand command = new RaftCommand(storage.OperationType.ADD, index, java.util.UUID.randomUUID(), value, tag, ackHash);
+
+        node.forwardCommand(command);
+    }
 
 
     @Override
     public PeekedMessage get(int index, byte[] token) throws WrongPartitionException {
-        System.out.println("Haal message op: "+ index);
-        byte[] wantedTag = Tags.fromToken(token);
         requests.incrementAndGet();
-        return cellAt(index).peek(wantedTag).orElse(null);
+        return replicaFor(index).get(index, token);
     }
+
 
     @Override
-    public boolean ack(int index, UUID messageId, byte[] ackSecret) throws WrongPartitionException {
-        Objects.requireNonNull(messageId, "messageId mag niet null zijn");
-        Objects.requireNonNull(ackSecret, "ackSecret mag niet null zijn");
-        if (ackSecret.length != ackSecretLength) {
-            throw new IllegalArgumentException("Een bevestigingsgeheim moet 32 bytes bevatten");
-        }
+    public boolean ack(int index, java.util.UUID messageId, byte[] ackSecret) throws RemoteException, WrongPartitionException {
+        requests.incrementAndGet();
 
-        synchronized (lock) {
-            Cell cell = cellAt(index);
-            byte[] ackHash = Tags.fromToken(ackSecret);
+        int partition = Math.floorMod(index, partitions);
+        RaftNode node = raftNodes.get(partition);
 
-            // schrijf geen ACK naar de wal als de message niet bestaat
-            if (!cell.hasAck(messageId, ackHash)) {
-                return false;
-            }
+        if (messageId == null) throw new IllegalArgumentException("Message ID must not be null");
+        if (ackSecret == null || ackSecret.length != 32) throw new IllegalArgumentException("ACK secret must be exactly 32 bytes");
 
-            Operation operation = new Operation(OperationType.ACK, sequence+1, index, messageId, null, null, ackHash.clone());
 
-            try {
-                wal.append(operation);
-            } catch (IOException e) {
-                throw new IllegalStateException("Could not persist ACK operation", e);
-            }
+        byte[] ackHash = Tags.fromToken(ackSecret);
 
-            boolean removed = cell.ack(messageId, ackHash);
+        RaftCommand command = new RaftCommand(storage.OperationType.ACK, index, messageId, null, null, ackHash);
 
-            if (!removed) {
-                throw new IllegalStateException("Entry disappeared during ACK");
-            }
-            sequence++;
-            maybeCreateSnapshot();
-            return true;
-        }
+        return node.forwardCommand(command);
     }
+
 
     @Override
     public int partition() {
-        return partition;
+        return replicaId;
     }
 
-    private BBServer.Cell cellAt(int index) throws WrongPartitionException {
-        if (index < 0 || Math.floorMod(index, partitions) != partition) {
-            throw new WrongPartitionException(index, Math.floorMod(index, partitions), partition);
-        }
-        return cells.get(Math.floorDiv(index,partitions));
+    public int replicaId() {
+        return replicaId;
+    }
+
+    public int partitionCount() {
+        return partitions;
     }
 
     public int getCellCount() {
-        return cells.size();
+        return partitionReplicas.get(0).getCellCount();
+    }
+
+    private void discoverRaftPeers(int registryPort) throws Exception {
+        String[] hosts = {"p0", "p1", "p2"}; // TODO: meegeven via environment
+
+        for (int partition = 0; partition < partitions; partition++) {
+            Map<Integer, RaftPeer> peers = new HashMap<>();
+
+            for (int replica = 0; replica < hosts.length; replica++) {
+                RaftPeer peer = null;
+
+                // Retry als andere containers nog niet gestart zijn
+                for (int attempt = 0; attempt < 30; attempt++) {
+                    try {
+                        peer = RaftPeerDirectory.lookup(hosts[replica], registryPort, partition);
+
+                        RaftNodeInfo info = peer.identify();
+
+                        if (info.replicaId() != replica || info.partitionId() != partition) throw new IllegalStateException("Unexpected Raft peer identity");
+
+                        break;
+
+                    } catch (Exception e) {
+                        if (attempt == 29) throw new IllegalStateException("Could not discover replica " + replica + " for partition " + partition, e);
+
+                        Thread.sleep(1000);
+                    }
+                }
+
+                peers.put(replica, peer);
+            }
+
+            raftNodes.get(partition).setPeers(peers);
+
+            Log.info("Replica %d: discovered %d peers for partition %d", replicaId, peers.size(), partition);
+        }
     }
 
     @Override
     public synchronized String toString() {
         StringBuilder builder = new StringBuilder();
-        int count=0;
-        for(BBServer.Cell cell : cells) {
-            builder.append(count+" : ");
-            builder.append(cell.toString());
+
+        builder.append("BBServer replica ")
+                .append(replicaId)
+                .append("\n");
+
+        for (int partition = 0; partition < partitions; partition++) {
+            builder.append(partitionReplicas.get(partition));
             builder.append("\n");
-            count++;
         }
+
         return builder.toString();
     }
 
-    private void applyOperation(Operation op) throws IOException {
-        try {
-            Cell cell = cellAt(op.index());
-            switch (op.type()) {
-                case ADD -> cell.add(
-                        new Entry(op.messageId(), op.value(), op.tag(), op.ackHash())
-                );
-
-                case ACK -> cell.ack(op.messageId(), op.ackHash());
-            }
-        } catch (WrongPartitionException e) {
-            throw new IOException("WAL contains an operation for the wrong partition");
-        }
-    }
-
-    private Snapshot createSnapshot() {
-        synchronized (lock) {
-            List<Snapshot.SnapshotEntry> entries = new ArrayList<>();
-
-            for (int cellIndex = 0; cellIndex < cells.size(); cellIndex++) {
-                Cell cell = cells.get(cellIndex);
-
-                for (Entry entry : cell.snapshotEntries()) {
-                    int originalIndex = cellIndex * partitions + partition;
-
-                    entries.add(new Snapshot.SnapshotEntry(originalIndex, entry.id, entry.value.clone(), entry.tag.clone(), entry.ackHash.clone()));
-                }
-            }
-
-            return new Snapshot(sequence, entries);
-        }
-    }
-
-    private void restoreSnapshot(Snapshot snapshot) throws IOException {
-        for (Snapshot.SnapshotEntry saved : snapshot.entries()) {
-            try {
-                Cell cell = cellAt(saved.index());
-
-                cell.add(new Entry(saved.messageId(), saved.value().clone(), saved.tag().clone(), saved.ackHash().clone()));
-            } catch (WrongPartitionException e) {
-                throw new IOException("Snapshot contains an entry for the wrong partition", e);
-            }
-        }
-
-        sequence = snapshot.sequence();
-    }
-
-    private void maybeCreateSnapshot() {
-        try {
-            if (wal.size() >= SNAPSHOT_THRESHOLD) {
-                createAndCompactSnapshot();
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException("Could not create snapshot", e);
-        }
-    }
-
-    private void createAndCompactSnapshot() throws IOException {
-        synchronized (lock) {
-            Snapshot snapshot = createSnapshot();
-            snapshotStore.save(snapshot);
-            Log.info("Creating snapshot at sequence %d, WAL size %d", snapshot.sequence(), wal.size());
-            wal.compact(snapshot.sequence());
-            Log.info("WAL compacted, new size %d", wal.size());
-        }
-    }
 
 
     static void run() throws Exception {
-        //int partition= Integer.parseInt(System.getenv("PARTITION"));
-        int partition = Integer.parseInt(Config.require("PARTITION"));
+        int replicaId = Config.envInt("REPLICA_ID", 0);
         int partitions = Config.envInt("PARTITIONS", 3);
         int registryPort = Config.envInt("REGISTRY_PORT", 1099);
-        if (partition < 0 || partition >= partitions) {
-            throw new IllegalArgumentException("PARTITION must be in [0, " + partitions + ")");
-        }
-        int stubPort= Config.envInt("EXPORT_PORT", 0);
-        instance = new BBServer(Config.envInt("CELLCOUNT", 20),partition, partitions, stubPort);
-        registry = LocateRegistry.createRegistry(registryPort);
+        int stubPort = Config.envInt("EXPORT_PORT", 0);
+        int cellCount = Config.envInt("CELLCOUNT", 20);
 
+        Path dataDirectory = Path.of(Config.env("DATA_DIR", "/app/data"));
+
+        instance = new BBServer(cellCount, replicaId, partitions, dataDirectory);
+
+        registry = LocateRegistry.createRegistry(registryPort);
         BulletinBoard stub = (BulletinBoard) UnicastRemoteObject.exportObject(instance, stubPort);
         registry.rebind(BINDING, stub);
 
-        Log.info("partition %d/%d ready, registry port %d", partition, partitions, registryPort);
-        Log.info("stub handed to clients: %s", stub);
+        RaftPeerServer raftPeerServer = new RaftPeerServer(registry, replicaId, partitions, stubPort, instance.raftNodes);
+
+        Log.info("Replica %d ready, hosting %d partitions, registry port %d", replicaId, partitions, registryPort);
+
+        instance.discoverRaftPeers(registryPort);
+
+        for (RaftNode node : instance.raftNodes.values()) {
+            node.start();
+        }
+
+        for (int partition = 0; partition < partitions; partition++) {
+            RaftNode node = instance.raftNodes.get(partition);
+
+            Log.info("Replica %d, partition %d: term=%d, commitIndex=%d, lastApplied=%d", replicaId, partition, node.currentTerm(), node.commitIndex(), node.lastApplied());
+        }
+
+        Log.info("Replica %d: Raft peer discovery completed", replicaId);
+        Log.info("Stub handed to clients: %s", stub);
+
+        Runtime.getRuntime().addShutdownHook(
+                new Thread(() -> {
+                    try {
+                        raftPeerServer.close();
+                        instance.close();
+                    } catch (Exception e) {
+                        Log.info("Error closing server: %s", e.getMessage());
+                    }
+                })
+        );
 
         while (true) {
             Thread.sleep(10_000);
-            Log.info("partition %d: %d requests served", partition, instance.requests.get());
+
+            Log.info("Replica %d: %d requests served", replicaId, instance.requests.get());
+
+            for (int partition = 0; partition < partitions; partition++) {
+                PartitionReplica replica = instance.partitionReplicas.get(partition);
+
+                Log.info("Replica %d, partition %d: sequence %d", replicaId, partition, replica.getSequence());
+            }
         }
     }
 
+    @Override
+    public void close() throws IOException {
+        IOException failure = null;
 
-
-    private static final class Cell {
-        private final List<BBServer.Entry> entries = new ArrayList<>();
-
-        private synchronized void add(BBServer.Entry candidate) {
-            for (BBServer.Entry existing : entries) {
-                // als dezelfde UUID -> operatie geen twee keer doen dus return
-                if (existing.id.equals(candidate.id)) {
-                    return;
-                }
-                //checken op dubbele entries met zelfde inhoud; als dubbele gevonden -> return
-                if (MessageDigest.isEqual(existing.tag, candidate.tag)
-                        && Arrays.equals(existing.value, candidate.value)) {
-                    return;
+        for (PartitionReplica replica : partitionReplicas.values()) {
+            try {
+                replica.close();
+            } catch (IOException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
                 }
             }
-            entries.add(candidate);
         }
 
-        //neem bericht met bep. tag uit cell -> verwijdert
-        private synchronized Optional<byte[]> take(byte[] wantedTag) {
-            Iterator<BBServer.Entry> iterator = entries.iterator();
-
-            //overlopen v. alle entries -> tag gelijk -> verwijder
-            while (iterator.hasNext()) {
-                BBServer.Entry entry = iterator.next();
-
-                //OPM: (t1, v1) (t1, v2) -> pak oudste, eerste
-                if (MessageDigest.isEqual(entry.tag, wantedTag)) {
-                    byte[] result = entry.value.clone();
-                    iterator.remove();
-                    return Optional.of(result);
+        for (RaftNode node : raftNodes.values()) {
+            try {
+                node.close();
+            } catch (IOException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
                 }
             }
-            return Optional.empty();
         }
 
-        //retourneert encr. M. + UUID
-        private synchronized Optional<PeekedMessage> peek(byte[] tag){
-            Iterator<BBServer.Entry> iterator = entries.iterator();
-
-            //overlopen van alle entries -> tag gelijk en ackHash!=null -> retourneer
-            while(iterator.hasNext()){
-                BBServer.Entry entry = iterator.next();
-
-                if(entry.ackHash !=null  &&MessageDigest.isEqual(entry.tag, tag)){
-                    PeekedMessage pkMessage= new PeekedMessage(entry.id, entry.value.clone());
-                    return Optional.of(pkMessage);
-                }
-            }
-            return Optional.empty();
-        }
-
-        private synchronized boolean ack(UUID messageID, byte[] ackHash){
-            return entries.removeIf(entry -> messageID.equals(entry.id)
-                    && MessageDigest.isEqual(ackHash, entry.ackHash));
-        }
-
-        private synchronized boolean hasAck(UUID messageID, byte[] ackHash){
-            return entries.stream().anyMatch(entry -> messageID.equals(entry.id)
-                    && MessageDigest.isEqual(ackHash, entry.ackHash));
-        }
-
-        private synchronized List<BBServer.Entry> snapshotEntries() {
-            return new ArrayList<>(entries);
-        }
-
-        @Override
-        public String toString() {
-            StringBuilder builder = new StringBuilder();
-            for (BBServer.Entry entry : entries) {
-                builder.append(entry.toString());
-                builder.append(" ");
-            }
-            return builder.toString();
-        }
-    }
-
-    private static final class Entry {
-        private final byte[] value;
-        private final byte[] tag;
-        private final UUID id;
-        private final byte[] ackHash;
-
-
-        private Entry(UUID id, byte[] value, byte[] tag, byte[] ackHash) {
-            this.value = value;
-            this.tag = tag;
-            this.id = id;
-            this.ackHash = ackHash;
-        }
-
-        @Override
-        public String toString() {
-            StringBuilder builder = new StringBuilder();
-            builder.append("[ " + Base64.getEncoder().encodeToString(tag));
-            builder.append(" | " + Base64.getEncoder().encodeToString(value));
-            builder.append(" | " + id);
-            builder.append(" | " + Base64.getEncoder().encodeToString(ackHash)+" ]");
-            return builder.toString();
+        if (failure != null) {
+            throw failure;
         }
     }
 }

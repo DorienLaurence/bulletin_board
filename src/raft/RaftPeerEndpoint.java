@@ -1,3 +1,5 @@
+package raft;
+
 import java.rmi.RemoteException;
 
 public class RaftPeerEndpoint implements RaftPeer {
@@ -23,8 +25,7 @@ public class RaftPeerEndpoint implements RaftPeer {
     }
 
     @Override
-    public AppendEntriesResult appendEntries(AppendEntriesArgs args)
-            throws RemoteException {
+    public AppendEntriesResult appendEntries(AppendEntriesArgs args) throws RemoteException {
         return node.appendEntries(args);
     }
 

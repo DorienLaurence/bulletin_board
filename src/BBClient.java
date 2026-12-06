@@ -1,6 +1,3 @@
-import javax.crypto.BadPaddingException;
-import javax.crypto.IllegalBlockSizeException;
-import javax.crypto.NoSuchPaddingException;
 import javax.crypto.SecretKey;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -19,8 +16,6 @@ import java.rmi.server.RMISocketFactory;
 import java.security.*;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
-
-import static java.lang.System.console;
 
 public class BBClient {
     private String name;
@@ -123,7 +118,7 @@ public class BBClient {
 
     static BulletinBoard lookup(String host, int port) throws RemoteException, NotBoundException {
         Registry registry = LocateRegistry.getRegistry(host, port);
-        return (BulletinBoard) registry.lookup(BBServer2.BINDING);
+        return (BulletinBoard) registry.lookup(BBServer.BINDING);
     }
 
 

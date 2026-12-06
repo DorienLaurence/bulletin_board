@@ -1,3 +1,5 @@
+package raft;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -65,9 +67,7 @@ public final class RaftProgressStore implements AutoCloseable {
             throw new IOException("Raft progress checksum mismatch");
         }
 
-        if (loadedCommitIndex < 0
-                || loadedLastApplied < 0
-                || loadedLastApplied > loadedCommitIndex) {
+        if (loadedCommitIndex < 0 || loadedLastApplied < 0 || loadedLastApplied > loadedCommitIndex) {
             throw new IOException("Invalid Raft progress indexes");
         }
 
@@ -87,9 +87,7 @@ public final class RaftProgressStore implements AutoCloseable {
             throws IOException {
 
         if (index < commitIndex) {
-            throw new IllegalArgumentException(
-                    "Commit index cannot decrease"
-            );
+            throw new IllegalArgumentException("Commit index cannot decrease");
         }
 
         if (index == commitIndex) {
@@ -97,9 +95,7 @@ public final class RaftProgressStore implements AutoCloseable {
         }
 
         if (index < lastApplied) {
-            throw new IllegalArgumentException(
-                    "Commit index cannot be below lastApplied"
-            );
+            throw new IllegalArgumentException("Commit index cannot be below lastApplied");
         }
 
         long old = commitIndex;
@@ -117,15 +113,11 @@ public final class RaftProgressStore implements AutoCloseable {
             throws IOException {
 
         if (index < lastApplied) {
-            throw new IllegalArgumentException(
-                    "Last applied index cannot decrease"
-            );
+            throw new IllegalArgumentException("Last applied index cannot decrease");
         }
 
         if (index > commitIndex) {
-            throw new IllegalArgumentException(
-                    "Cannot apply an uncommitted entry"
-            );
+            throw new IllegalArgumentException("Cannot apply an uncommitted entry");
         }
 
         if (index == lastApplied) {
@@ -173,23 +165,12 @@ public final class RaftProgressStore implements AutoCloseable {
         }
 
         try {
-            Files.move(
-                    temp,
-                    path,
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE
-            );
+            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException e) {
-            Files.move(
-                    temp,
-                    path,
-                    StandardCopyOption.REPLACE_EXISTING
-            );
+            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
     @Override
-    public void close() {
-        // No open resources.
-    }
+    public void close() {}
 }

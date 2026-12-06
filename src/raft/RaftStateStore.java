@@ -1,3 +1,5 @@
+package raft;
+
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -5,13 +7,6 @@ import java.nio.file.*;
 import java.util.Objects;
 import java.util.zip.CRC32C;
 
-/**
- * Persists the Raft protocol state:
- * - currentTerm
- * - votedFor
- *
- * This is separate from the Raft log and application WAL.
- */
 public final class RaftStateStore implements AutoCloseable {
 
     private static final int MAGIC = 0x52414653; // "RAFS"
@@ -40,34 +35,18 @@ public final class RaftStateStore implements AutoCloseable {
         }
     }
 
-    /**
-     * Returns the current Raft term.
-     */
     public synchronized long currentTerm() {
         return currentTerm;
     }
 
-    /**
-     * Returns the candidate ID this replica voted for in the current term.
-     * Returns -1 if it has not voted.
-     */
     public synchronized int votedFor() {
         return votedFor;
     }
 
-    /**
-     * Persist a new current term and clear the previous vote.
-     *
-     * A term must never decrease.
-     */
-    public synchronized void setCurrentTerm(long newTerm)
-            throws IOException {
+    public synchronized void setCurrentTerm(long newTerm) throws IOException {
 
         if (newTerm < currentTerm) {
-            throw new IllegalArgumentException(
-                    "Term cannot decrease from "
-                            + currentTerm + " to " + newTerm
-            );
+            throw new IllegalArgumentException("Term cannot decrease from " + currentTerm + " to " + newTerm);
         }
 
         if (newTerm == currentTerm) {
@@ -89,26 +68,15 @@ public final class RaftStateStore implements AutoCloseable {
         }
     }
 
-    /**
-     * Persist the vote for a candidate in the current term.
-     *
-     * A replica may vote for at most one candidate in a term.
-     * Repeating the same vote is allowed.
-     */
-    public synchronized void setVotedFor(int candidateId)
-            throws IOException {
+
+    public synchronized void setVotedFor(int candidateId) throws IOException {
 
         if (candidateId < 0) {
-            throw new IllegalArgumentException(
-                    "Candidate ID must be non-negative"
-            );
+            throw new IllegalArgumentException("Candidate ID must be non-negative");
         }
 
         if (votedFor != -1 && votedFor != candidateId) {
-            throw new IllegalStateException(
-                    "Already voted for candidate " + votedFor
-                            + " in term " + currentTerm
-            );
+            throw new IllegalStateException("Already voted for candidate " + votedFor + " in term " + currentTerm);
         }
 
         if (votedFor == candidateId) {
@@ -126,9 +94,6 @@ public final class RaftStateStore implements AutoCloseable {
         }
     }
 
-    /**
-     * Loads and validates the persistent state file.
-     */
     private void load() throws IOException {
 
         byte[] file = Files.readAllBytes(path);
@@ -137,9 +102,7 @@ public final class RaftStateStore implements AutoCloseable {
         int expectedLength = 24;
 
         if (file.length != expectedLength) {
-            throw new IOException(
-                    "Invalid Raft state file length: " + file.length
-            );
+            throw new IOException("Invalid Raft state file length: " + file.length);
         }
 
         ByteBuffer buffer = ByteBuffer.wrap(file);
@@ -172,9 +135,6 @@ public final class RaftStateStore implements AutoCloseable {
         votedFor = loadedVotedFor;
     }
 
-    /**
-     * Writes state atomically using a temporary file.
-     */
     private void save() throws IOException {
 
         ByteBuffer buffer = ByteBuffer.allocate(24);
@@ -188,16 +148,9 @@ public final class RaftStateStore implements AutoCloseable {
         buffer.putInt(checksum);
         buffer.flip();
 
-        Path temp = path.resolveSibling(
-                path.getFileName() + ".tmp"
-        );
+        Path temp = path.resolveSibling(path.getFileName() + ".tmp");
 
-        try (FileChannel channel = FileChannel.open(
-                temp,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.TRUNCATE_EXISTING,
-                StandardOpenOption.WRITE
-        )) {
+        try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
             while (buffer.hasRemaining()) {
                 channel.write(buffer);
             }
@@ -206,18 +159,9 @@ public final class RaftStateStore implements AutoCloseable {
         }
 
         try {
-            Files.move(
-                    temp,
-                    path,
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE
-            );
+            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException e) {
-            Files.move(
-                    temp,
-                    path,
-                    StandardCopyOption.REPLACE_EXISTING
-            );
+            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
@@ -228,7 +172,5 @@ public final class RaftStateStore implements AutoCloseable {
     }
 
     @Override
-    public void close() {
-        // No persistent channel is kept open.
-    }
+    public void close() {}
 }
