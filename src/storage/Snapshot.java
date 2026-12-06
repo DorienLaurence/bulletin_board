@@ -1,9 +1,10 @@
 package storage;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
-public record Snapshot(long sequence, List<SnapshotEntry> entries) {
+public record Snapshot(long sequence, List<SnapshotEntry> entries, Map<String, BBServer.AddReceipt> acceptedAdds, Map<UUID, BBServer.AckReceipt> acceptedAcks) {
 
     public Snapshot {
         if (sequence < 0) {
