@@ -208,6 +208,13 @@ Stop alle Compose-containers (clients en servers):
 ```bash
 docker compose down
 ```
+### Docker Compose stoppen + alle volumes verwijderen
+
+Stop alle Compose-containers (clients en servers) + verwijder alle volumes:
+
+```bash
+docker compose down --volumes
+```
 
 ---
 
@@ -411,15 +418,30 @@ Via client shell:
 kubectl exec -it bulletinboard-client-1 -- sh
 cd /contacts
 ls -la
-cat bulletinboard-client-1.properties
+cat bulletinboard-client-0.properties
 ```
 Rechtstreeks:
 ```bash
 kubectl exec bulletinboard-client-1 -- \
-  cat /contacts/bulletinboard-client-1.properties
+  cat /contacts/bulletinboard-client-0.properties
 ```
 
-### 3.12 Kubernetes-cluster verwijderen
+## 3.12 Bekijk de state files
+Via client shell:
+```bash
+kubectl exec -it bulletinboard-client-1 -- sh
+cd /contacts/.state
+ls -la
+cat bulletinboard-client-0.properties
+```
+Rechtstreeks:
+```bash
+kubectl exec bulletinboard-client-1 -- \
+  cat /contacts/.state/bulletinboard-client-0.properties
+```
+
+
+### 3.13 Kubernetes-cluster verwijderen
 
 **Let op: voer deze stap pas uit wanneer je volledig klaar bent!**
 

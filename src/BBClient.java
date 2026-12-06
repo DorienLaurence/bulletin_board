@@ -294,7 +294,7 @@ public class BBClient {
                         name,
                         fromUser,
                         indexReceive,
-                        pending==null ? "MESSAGE" : "EMPTY"
+                        pending!=null ? "MESSAGE" : "EMPTY"
                 );
                 if (pending == null) {
                     return Optional.empty();
