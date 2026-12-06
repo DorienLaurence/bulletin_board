@@ -7,6 +7,7 @@ import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -28,6 +29,13 @@ public class BBServer implements BulletinBoard {
 
     private static final long SNAPSHOT_THRESHOLD = 64L * 1024 * 1024; // neem snapshot als wal > 64 MB
     private final SnapshotStore snapshotStore;
+
+    private record AddReceipt(int index, byte[] fingerprint) { }
+    private record AckReceipt(int index, byte[] hash) { }
+
+    private final Map<String, AddReceipt> acceptedAdds = new HashMap<>(); //ackHash + (index, encrypted message, tag)
+    private final Map<UUID, AckReceipt> acceptedAcks = new HashMap<>(); //messageID + (index, ackHash)
+
 
     //OPMERKING: cellCount per server
     private BBServer(int cellCount, int partition, int partitions, int stubport) throws RemoteException, IOException {
@@ -61,6 +69,21 @@ public class BBServer implements BulletinBoard {
 
     }
 
+    //byte[] omzetten naar een String om te zoeken in map
+    private static String addKey(byte[] ackHash) {
+        return Base64.getEncoder().encodeToString(ackHash);
+    }
+
+    private static byte[] fingerprint(byte[] tag, byte[] value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(tag);
+            return digest.digest(value);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 ontbreekt", e);
+        }
+    }
+
     @Override
     public  void add(int index, byte[] value, byte[] tag, byte[] ackHash) throws WrongPartitionException {
         Objects.requireNonNull(value, "value mag niet null zijn");
@@ -69,6 +92,20 @@ public class BBServer implements BulletinBoard {
 
         synchronized (lock) {
             Cell cell = cellAt(index);
+
+            String key = addKey(ackHash);
+            byte[] fingerprint = fingerprint(tag, value);
+            //Check of voor die ackHash er nog messages aanwezig zijn en die overeenkomt met de fingerprint/message .
+            AddReceipt existing = acceptedAdds.get(key);
+            if (existing != null) {
+                if (existing.index() != index
+                        || !MessageDigest.isEqual(existing.fingerprint(), fingerprint)) {
+                    throw new IllegalArgumentException(
+                            "Bevestigingshash is al gebruikt voor een ander bericht.");
+                }
+                return;
+            }
+
             UUID id = UUID.randomUUID();
             Operation operation = new Operation(
                     OperationType.ADD, sequence+1, index, id, value.clone(), tag.clone(), ackHash.clone()
@@ -87,7 +124,7 @@ public class BBServer implements BulletinBoard {
             // Kopieer arrays: de aanroeper mag opgeslagen gegevens niet achteraf wijzigen.
             System.out.println("Plaats message op: "+ index);
             cell.add(new Entry(id, value.clone(), tag.clone(), ackHash.clone()));
-
+            acceptedAdds.put(key, new AddReceipt(index, fingerprint));
             sequence++;
             requests.incrementAndGet();
 
@@ -119,6 +156,12 @@ public class BBServer implements BulletinBoard {
             Cell cell = cellAt(index);
             byte[] ackHash = Tags.fromToken(ackSecret);
 
+            AckReceipt previous = acceptedAcks.get(messageId);
+            if (previous != null) {
+                return previous.index() == index
+                        && MessageDigest.isEqual(previous.hash(), ackHash);
+            }
+
             // schrijf geen ACK naar de wal als de message niet bestaat
             if (!cell.hasAck(messageId, ackHash)) {
                 return false;
@@ -139,6 +182,7 @@ public class BBServer implements BulletinBoard {
             }
             sequence++;
             maybeCreateSnapshot();
+            acceptedAcks.put(messageId, new AckReceipt(index, ackHash));
             return true;
         }
     }
@@ -176,11 +220,14 @@ public class BBServer implements BulletinBoard {
         try {
             Cell cell = cellAt(op.index());
             switch (op.type()) {
-                case ADD -> cell.add(
-                        new Entry(op.messageId(), op.value(), op.tag(), op.ackHash())
-                );
-
-                case ACK -> cell.ack(op.messageId(), op.ackHash());
+                case ADD -> {
+                    cell.add(new Entry(op.messageId(), op.value(), op.tag(), op.ackHash()));
+                    acceptedAdds.putIfAbsent(addKey(op.ackHash()), new AddReceipt(op.index(), fingerprint(op.tag(), op.value())));
+                }
+                case ACK -> {
+                    cell.ack(op.messageId(), op.ackHash());
+                    acceptedAcks.put(op.messageId(), new AckReceipt(op.index(), op.ackHash()));
+                }
             }
         } catch (WrongPartitionException e) {
             throw new IOException("WAL contains an operation for the wrong partition");

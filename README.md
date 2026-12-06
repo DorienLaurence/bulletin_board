@@ -80,10 +80,12 @@ Een client Bob:
 docker run --rm -it \
  --network bbnet \
  -v "$(pwd)/demo-kanalen/Bob:/contacts:ro" \
+ -v bb-client-bob:/client-state \
  -e ROLE=client \
  -e MODE=manual \
  -e SERVERS=p0:1099,p1:1099,p2:1099  \
  -e CONTACTS_DIR=/contacts \
+ -e CLIENT_STATE_DIR=/client-state \
  -e CLIENT_NAME=Bob \
  bulletinboard:1.0
 ```
@@ -93,10 +95,12 @@ En een client Alice:
 docker run --rm -it \
  --network bbnet \
  -v "$(pwd)/demo-kanalen/Alice:/contacts:ro" \
+ -v bb-client-alice:/client-state \
  -e ROLE=client \
  -e MODE=manual \
  -e SERVERS=p0:1099,p1:1099,p2:1099  \
  -e CONTACTS_DIR=/contacts \
+ -e CLIENT_STATE_DIR=/client-state \
  -e CLIENT_NAME=Alice \
  bulletinboard:1.0
 ```
@@ -107,10 +111,12 @@ docker run --rm -it \
 docker run --rm \
  --network bbnet \
  -v "$(pwd)/demo-kanalen/Alice:/contacts:ro" \
+ -v bb-client-alice:/client-state \
  -e ROLE=client \
  -e MODE=auto \
  -e SERVERS=p0:1099,p1:1099,p2:1099  \
  -e CONTACTS_DIR=/contacts \
+ -e CLIENT_STATE_DIR=/client-state \
  -e CLIENT_NAME=Alice \
  bulletinboard:1.0
 ```
@@ -121,10 +127,12 @@ docker run --rm \
 docker run --rm \
  --network bbnet \
  -v "$(pwd)/demo-kanalen/Bob:/contacts:ro" \
+ -v bb-client-bob:/client-state \
  -e ROLE=client \
  -e MODE=read \
  -e SERVERS=p0:1099,p1:1099,p2:1099  \
  -e CONTACTS_DIR=/contacts \
+ -e CLIENT_STATE_DIR=/client-state \
  -e CLIENT_NAME=Bob \
  bulletinboard:1.0
 ```
@@ -135,10 +143,12 @@ docker run --rm \
 docker run --rm \
  --network bbnet \
  -v "$(pwd)/demo-kanalen/Alice:/contacts:ro" \
+ -v bb-client-alice:/client-state \
  -e ROLE=client \
  -e MODE=send \
  -e SERVERS=p0:1099,p1:1099,p2:1099  \
  -e CONTACTS_DIR=/contacts \
+ -e CLIENT_STATE_DIR=/client-state \
  -e CLIENT_NAME=Alice \
  bulletinboard:1.0
 ```
@@ -197,6 +207,13 @@ Stop alle Compose-containers (clients en servers):
 
 ```bash
 docker compose down
+```
+### Docker Compose stoppen + alle volumes verwijderen
+
+Stop alle Compose-containers (clients en servers) + verwijder alle volumes:
+
+```bash
+docker compose down --volumes
 ```
 
 ---
@@ -401,15 +418,30 @@ Via client shell:
 kubectl exec -it bulletinboard-client-1 -- sh
 cd /contacts
 ls -la
-cat bulletinboard-client-1.properties
+cat bulletinboard-client-0.properties
 ```
 Rechtstreeks:
 ```bash
 kubectl exec bulletinboard-client-1 -- \
-  cat /contacts/bulletinboard-client-1.properties
+  cat /contacts/bulletinboard-client-0.properties
 ```
 
-### 3.12 Kubernetes-cluster verwijderen
+## 3.12 Bekijk de state files
+Via client shell:
+```bash
+kubectl exec -it bulletinboard-client-1 -- sh
+cd /contacts/.state
+ls -la
+cat bulletinboard-client-0.properties
+```
+Rechtstreeks:
+```bash
+kubectl exec bulletinboard-client-1 -- \
+  cat /contacts/.state/bulletinboard-client-0.properties
+```
+
+
+### 3.13 Kubernetes-cluster verwijderen
 
 **Let op: voer deze stap pas uit wanneer je volledig klaar bent!**
 
