@@ -30,7 +30,7 @@ public class BBClient {
 
     private final List<ServerHandle> servers= new ArrayList<>();
     private static final HashMap<String,ClientChannels> contacts= new HashMap<>();
-    private static final String COMMANDS = "/send <contact> <message> | /read <contact> | /quit";
+    private static final String COMMANDS = "/send <contact> <message> | /read <contact> | /add <contact> | /quit";
     private final Path stateDirectory;
 
     //hou de message bij die verzonden werd en message die ontvangen werd
@@ -162,6 +162,11 @@ public class BBClient {
         return contact;
     }
 
+    private synchronized void retryPendingSends() throws Exception {
+        for (String user : contactNames()) {
+            retrySend(user);
+        }
+    }
 
     public synchronized void send(String message, String sendToUser) throws Exception {
         if (!retrySend(sendToUser)) {
@@ -170,10 +175,9 @@ public class BBClient {
         }
         ClientChannels contact = getClientChannelsUser(sendToUser);
         ChannelState sendState = contact.send();
-
         SecretKey secretKeySend= sendState.key();
-        int indexSend= sendState.index();
-        byte[] tokenSend= sendState.token();
+//        int indexSend= sendState.index();
+//        byte[] tokenSend= sendState.token();
 
         SecureRandom random = new SecureRandom();
 
@@ -197,7 +201,8 @@ public class BBClient {
         //encrypteer
         byte[] encrypted =MessageCipher.encrypt(secretKeySend,combined, random);
 
-        //lokaal geencrypteerde message opslaan: hier kan je alle info uit halen om bij crash de toestand correct te herstellen.
+        //lokaal geencrypteerde message opslaan: hier kan je alle info uit halen om bij crash de message opnieuw te sturen
+        // En als gelukt is, de volgende toestand te herstellen.
         saveContact(sendToUser, new ClientChannels(sendState, contact.receive, encrypted, contact.pendingReceive));
         retrySend(sendToUser);
     }
@@ -207,22 +212,23 @@ public class BBClient {
         return new ChannelState(KeyDerivation.deriveKey(current.key(), packet.salt()), packet.nextIndex(), packet.nextToken());
     }
 
-
     public boolean retrySend(String sendToUser) throws InvalidAlgorithmParameterException, NoSuchPaddingException, IllegalBlockSizeException, NoSuchAlgorithmException, BadPaddingException, InvalidKeyException, IOException {
-        ClientChannels state = getClientChannelsUser(sendToUser);
-        byte[] encrypted = state.pendingSend();
+        //Net zoals bij gewone send, state pakken
+        // + CHECK EERST OF ER NOG EEN LOPENDE ZENDING BEZIG IS
+        ClientChannels currentState = getClientChannelsUser(sendToUser);
+        byte[] encrypted = currentState.pendingSend();
         if (encrypted == null) {
             return true;
         }
 
-        //oude sendState ophalen
-        ChannelState sendState = state.send();
+        //sendState uit opgeslagen state
+        ChannelState sendState = currentState.send();
         SecretKey secretKeySend= sendState.key();
         int indexSend= sendState.index();
         byte[] tokenSend= sendState.token();
 
-        //nieuwe sendState uit packet afleiden
-        MessagePacket packet = MessagePacket.decode(MessageCipher.decrypt(sendState.key(), encrypted));
+        //info over nieuwe sendState, uit encryptedMessage -> next
+        MessagePacket packet = MessagePacket.decode(MessageCipher.decrypt(secretKeySend, encrypted));
         ChannelState next = nextState(sendState, packet);
         byte[] ackSecret = packet.ackSecret();
 
@@ -240,37 +246,30 @@ public class BBClient {
                     indexSend,
                     partition
             );
+            //geef index en token mee van huidige state, en dezelfde ackSecret als in de packet
             board.add(indexSend, encrypted, Tags.fromToken(tokenSend), Tags.fromToken(ackSecret));
+            // nieuwe symmetrische key, index, token, wordt rechtstreeks in een nieuwe ChannelState NEXT gestoken adv. functie nextState
 
-            // NOTE: UPDATE DE VOLGENDE STATE ENKEL ALS DE ADD GELUKT IS
-            // genereer nieuwe symmetrische key
-//            secretKeySend = KeyDerivation.deriveKey(secretKeySend, salt);
-//
-//            sendState= new ChannelState(secretKeySend, nextIdx, nextToken);
-//            contacts.put(sendToUser, new ClientChannels(sendState, contact.receive(), null, null));
-//
-//            System.out.printf(
-//                    "[%s] SEND STATE UPDATED to=%s nextIndex=%d%n",
-//                    name,
-//                    sendToUser,
-//                    nextIdx
-//            );
         }
-        catch(RemoteException e){
+        catch(RemoteException | NotBoundException | WrongPartitionException e){
             server.invalidate();
             System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
-        }catch(NotBoundException | WrongPartitionException e){
-            server.invalidate();
+            return false;
+
         }catch(InterruptedException e ){
             Thread.currentThread().interrupt();
+            return false;
         }
-        saveContact(sendToUser, new ClientChannels(next, state.receive(), null, state.pendingReceive()));
+
+        //Update de nieuwe toestand naar next en verwijder de Pending Message
+        saveContact(sendToUser, new ClientChannels(next, currentState.receive(), null, currentState.pendingReceive()));
         return true;
     }
 
     public synchronized Optional<String> receive(String fromUser) throws Exception {
-        ClientChannels contact = getClientChannelsUser(fromUser);
-        ChannelState receiveState = contact.receive();
+        //Net zoals bij gewone send, state pakken
+        ClientChannels currentState = getClientChannelsUser(fromUser);
+        ChannelState receiveState = currentState.receive();
 
         SecretKey secretKeyReceive= receiveState.key();
         int indexReceive= receiveState.index();
@@ -279,76 +278,49 @@ public class BBClient {
         int partition= partitionOf(indexReceive);
         ServerHandle server= servers.get(partition);
 
-
-        Optional<BulletinBoard.PeekedMessage> optionalU = Optional.empty();
+        //vooraleer volgend bericht wordt ontvangen en verwijdert
+        //+ CHECK EERST OF ER NOG EEN LOPENDE ZENDING BEZIG IS
+        BulletinBoard.PeekedMessage pending = currentState.pendingReceive();
+        boolean noPending = pending == null;
 
         try {
             BulletinBoard board= server.stub();
-            BulletinBoard.PeekedMessage pending = contact.pendingReceive();
-            if (pending == null) {
+
+            //geen lopende zending, dus haal message opnieuw message op
+            if (noPending) {
                 pending = board.get(receiveState.index(), receiveState.token());
+                System.out.printf(
+                        "[%s] GET from=%s index=%d result=%s%n",
+                        name,
+                        fromUser,
+                        indexReceive,
+                        pending==null ? "MESSAGE" : "EMPTY"
+                );
                 if (pending == null) {
                     return Optional.empty();
                 }
             }
-            MessagePacket packet = MessagePacket.decode(MessageCipher.decrypt(receiveState.key(), pending.message()));
 
-            optionalU = Optional.ofNullable(board.get(indexReceive, tokenReceive));
-            ChannelState next = nextState(receiveState, packet);
+            byte[] ciphertext = pending.message();
+            UUID messageId= pending.id();
 
-            if (pending == null) {
-                saveContact(fromUser, new ClientChannels(contact.send(), receiveState, contact.pendingSend(), pending));
+            byte[] combinedPlaintext =MessageCipher.decrypt(secretKeyReceive, ciphertext);
+            MessagePacket messagePacket= MessagePacket.decode(combinedPlaintext);
+            String message= messagePacket.message();
+            int nextIdx= messagePacket.nextIndex();
+            byte[] nextToken= messagePacket.nextToken();
+
+            //volgende state bepalen adv. encrypted message en huidge state
+            ChannelState next = nextState(receiveState, messagePacket);
+
+            //Sla toestand opnieuw op als nieuwe messgage is opgehaald.
+            if (noPending) {
+                saveContact(fromUser, new ClientChannels(currentState.send(), receiveState, currentState.pendingSend(), pending));
             }
 
-            System.out.printf(
-                    "[%s] GET from=%s index=%d result=%s%n",
-                    name,
-                    fromUser,
-                    indexReceive,
-                    optionalU.isPresent() ? "MESSAGE" : "EMPTY"
-            );
-        }
-        catch(RemoteException e){
-                server.invalidate();
-                System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
-                return Optional.empty(); // ga uit de functie want je kan niet lezen vd server
-        }
-
-        if (optionalU.isEmpty()) {
-            return Optional.empty();
-        }
-
-        BulletinBoard.PeekedMessage pkdMessage = optionalU.get();
-        UUID messageId= pkdMessage.id();
-        byte[] u = pkdMessage.message();
-
-        // decrypt
-        // u bestaat uit 4 delen:
-        // 1: message (variabele lengte)
-        // 2: nextIndex (Integer.BYTES lengte)
-        // 3: nextToken (32 bytes)
-        // 4: salt (32 bytes)
-
-        byte[] combinedPlaintext =MessageCipher.decrypt(secretKeyReceive, u);
-        MessagePacket messagePacket= MessagePacket.decode(combinedPlaintext);
-        String message= messagePacket.message();
-        int nextIdx= messagePacket.nextIndex();
-        byte[] nextToken= messagePacket.nextToken();
-
-        try {
-            BulletinBoard board= server.stub();
-            //check of ackSecret overeenkomt met de hash in entry -> JA: verwijderen
             if(!board.ack(indexReceive,messageId, messagePacket.ackSecret())){
                 throw new IllegalStateException("Het bord heeft het opgehaalde bericht niet bevestigd.");
             }
-
-            saveContact(fromUser, new ClientChannels(contact.send(), nextIdx, contact.pendingSend(), null));
-
-
-            // NOTE: UPDATE DE VOLGENDE STATE ENKEL ALS DE ADD GELUKT IS
-            secretKeyReceive = KeyDerivation.deriveKey(secretKeyReceive, messagePacket.salt());
-            receiveState= new ChannelState(secretKeyReceive, nextIdx, nextToken);
-            contacts.put(fromUser, new ClientChannels(contact.send(), receiveState));
 
             System.out.printf(
                     "[%s] RECEIVE STATE UPDATED from=%s nextIndex=%d%n",
@@ -357,16 +329,15 @@ public class BBClient {
                     nextIdx
             );
 
-        } catch (RemoteException e) {
-            server.invalidate();
-            System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
-            return Optional.empty(); // geef niks terug, ookal is het wel gelezen, want het is nog niet verwijderd op de server
+            //ACK is gelukt, dus sla nieuwe toestand op
+            saveContact(fromUser, new ClientChannels(currentState.send(), next, currentState.pendingSend(), null));
+            return Optional.of(message);
         }
-
-
-
-        return Optional.of(message);
-
+        catch(RemoteException | NotBoundException e){
+                server.invalidate();
+                System.out.println("ERROR partition=" + partition + " " + e.getClass().getSimpleName());
+                return Optional.empty(); // ga uit de functie want je kan niet lezen vd server
+        }
     }
 
     static void installConnectTimeout(int timeoutMs) throws IOException {
@@ -400,6 +371,7 @@ public class BBClient {
 
     static void run() throws Exception{
         Path contactsDirectory = Path.of(Config.require("CONTACTS_DIR"));
+        Path stateDirectory = Path.of(Config.env("CLIENT_STATE_DIR", contactsDirectory.resolve(".state").toString()));
 
         String serverList = Config.env("SERVERS", "localhost:1099,localhost:1100,localhost:1101");
         String mode = Config.env("MODE", "auto");
@@ -410,7 +382,7 @@ public class BBClient {
 
         System.out.printf("[%s] Verbonden met het bord, modus %s%n", name, mode);
 
-        BBClient client= new BBClient(name, serverList);
+        BBClient client= new BBClient(name, serverList, stateDirectory);
         Log.info("connected to %d servers: %s", client.servers.size(), client.servers);
 
         try (var files = Files.list(contactsDirectory)) {
@@ -418,10 +390,13 @@ public class BBClient {
                 String filename = file.getFileName().toString();
                 if (filename.endsWith(".properties")) {
                     String user = filename.substring(0, filename.length() - ".properties".length());
-                    addContact(user, ChannelFiles.load(file));
+                    //niet meer addContact(user, ChannelFiles.load(file)); -> nu wordt eerst gecheckt of state-file aanwezig anders intial
+                    client.loadContact(user, file);
                 }
             }
         }
+        //opnieuw proberen van mislukte sends
+        client.retryPendingSends();
 
         switch(mode){
             case "manual" -> client.interactive(contactsDirectory);
@@ -451,7 +426,7 @@ public class BBClient {
     }
 
     private void interactive(Path contactsDirectory) throws Exception {
-        System.out.println("commands: /send <toUser> <message> | /read <fromUser> |  /add <contact>  | quit");
+        System.out.println(COMMANDS);
         BufferedReader input= new BufferedReader(new InputStreamReader(System.in));
 
         while(true){
@@ -473,7 +448,7 @@ public class BBClient {
                 } else if (w[0].equals("/add") && w.length == 2) {
                     String user = w[1];
                     ChannelFiles.validateName(user);
-                    addContact(user, ChannelFiles.load(contactsDirectory.resolve(user + ".properties")));
+                    loadContact(user, contactsDirectory.resolve(user + ".properties"));
                     System.out.println("Contact toegevoegd: " + user);
                 } else if (!w[0].isEmpty()) {
                     System.out.println(COMMANDS);
