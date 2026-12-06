@@ -30,8 +30,8 @@ public class BBServer implements BulletinBoard {
     private static final long SNAPSHOT_THRESHOLD = 64L * 1024 * 1024; // neem snapshot als wal > 64 MB
     private final SnapshotStore snapshotStore;
 
-    private record AddReceipt(int index, byte[] fingerprint) { }
-    private record AckReceipt(int index, byte[] hash) { }
+    public record AddReceipt(int index, byte[] fingerprint) { }
+    public record AckReceipt(int index, byte[] hash) { }
 
     private final Map<String, AddReceipt> acceptedAdds = new HashMap<>(); //ackHash + (index, encrypted message, tag)
     private final Map<UUID, AckReceipt> acceptedAcks = new HashMap<>(); //messageID + (index, ackHash)
@@ -181,8 +181,9 @@ public class BBServer implements BulletinBoard {
                 throw new IllegalStateException("Entry disappeared during ACK");
             }
             sequence++;
-            maybeCreateSnapshot();
             acceptedAcks.put(messageId, new AckReceipt(index, ackHash));
+
+            maybeCreateSnapshot();
             return true;
         }
     }
@@ -248,7 +249,7 @@ public class BBServer implements BulletinBoard {
                 }
             }
 
-            return new Snapshot(sequence, entries);
+            return new Snapshot(sequence, entries, new HashMap<>(acceptedAdds), new HashMap<>(acceptedAcks));
         }
     }
 
@@ -262,6 +263,9 @@ public class BBServer implements BulletinBoard {
                 throw new IOException("Snapshot contains an entry for the wrong partition", e);
             }
         }
+
+        acceptedAdds.putAll(snapshot.acceptedAdds());
+        acceptedAcks.putAll(snapshot.acceptedAcks());
 
         sequence = snapshot.sequence();
     }
