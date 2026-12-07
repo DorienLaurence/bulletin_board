@@ -43,9 +43,9 @@ spec:
             - name: MODE
               value: auto
             - name: CONTACTS_DIR
-              value: "/contacts"
+              value: "/data/demo-kanalen/$(POD_NAME)"
             - name: CLIENT_STATE_DIR
-              value: "/client-state"
+              value: "/state/$(POD_NAME)"
             - name: CLIENT_NAME
               valueFrom:
                 fieldRef:
@@ -58,13 +58,11 @@ spec:
               value: "-Xmx64m"
 
           volumeMounts:
-            - mountPath: /contacts
+            - mountPath: /data
               name: clients-data
-              subPathExpr: demo-kanalen/$(POD_NAME)
               readOnly: false
             - name: clients-state
-              mountPath: /client-state
-              subPathExpr: $(POD_NAME)
+              mountPath: /state
       volumes:
         - name: clients-data
           persistentVolumeClaim:

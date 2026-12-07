@@ -82,10 +82,10 @@ services:
       ROLE: setupManual
       MANUAL_CLIENT: ${MANUAL_CLIENT:-}
       CLIENT_NAMES: ${CLIENT_NAMES:-}
-      CONTACTS_DIR: /demo-kanalen
+      CONTACTS_DIR: /data/demo-kanalen
       TOTAL_CELLS: 60
     volumes:
-      - ./demo-kanalen:/demo-kanalen
+      - clients-data:/data
 
   # ---- common client configuration ----
   x-client-template: &client-template
@@ -97,8 +97,11 @@ services:
       INTERVAL_MS: "1000"
       CONNECT_TIMEOUT_MS: "5000"
       JAVA_TOOL_OPTIONS: "-Xmx64m"
-      CONTACTS_DIR: /contacts
-      CLIENT_STATE_DIR: /client-state
+#      CONTACTS_DIR: /contacts
+#      CLIENT_STATE_DIR: /client-state
+    volumes:
+      - clients-data:/data
+      - clients-state:/state
     depends_on:
       clients-setup:
         condition: service_completed_successfully
@@ -117,9 +120,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-0
       POD_NAME: bulletinboard-client-0
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-0:/contacts:ro
-      - ./client-state/bulletinboard-client-0:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-0
+      CLIENT_STATE_DIR: /state/bulletinboard-client-0
 
   bulletinboard-client-1:
     <<: *client-template
@@ -127,9 +129,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-1
       POD_NAME: bulletinboard-client-1
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-1:/contacts:ro
-      - ./client-state/bulletinboard-client-1:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-1
+      CLIENT_STATE_DIR: /state/bulletinboard-client-1
 
   bulletinboard-client-2:
     <<: *client-template
@@ -137,9 +138,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-2
       POD_NAME: bulletinboard-client-2
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-2:/contacts:ro
-      - ./client-state/bulletinboard-client-2:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-2
+      CLIENT_STATE_DIR: /state/bulletinboard-client-2
 
   bulletinboard-client-3:
     <<: *client-template
@@ -147,9 +147,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-3
       POD_NAME: bulletinboard-client-3
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-3:/contacts:ro
-      - ./client-state/bulletinboard-client-3:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-3
+      CLIENT_STATE_DIR: /state/bulletinboard-client-3
 
   bulletinboard-client-4:
     <<: *client-template
@@ -157,9 +156,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-4
       POD_NAME: bulletinboard-client-4
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-4:/contacts:ro
-      - ./client-state/bulletinboard-client-4:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-4
+      CLIENT_STATE_DIR: /state/bulletinboard-client-4
 
   bulletinboard-client-5:
     <<: *client-template
@@ -167,9 +165,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-5
       POD_NAME: bulletinboard-client-5
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-5:/contacts:ro
-      - ./client-state/bulletinboard-client-5:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-5
+      CLIENT_STATE_DIR: /state/bulletinboard-client-5
 
   bulletinboard-client-6:
     <<: *client-template
@@ -177,9 +174,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-6
       POD_NAME: bulletinboard-client-6
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-6:/contacts:ro
-      - ./client-state/bulletinboard-client-6:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-6
+      CLIENT_STATE_DIR: /state/bulletinboard-client-6
 
   bulletinboard-client-7:
     <<: *client-template
@@ -187,9 +183,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-7
       POD_NAME: bulletinboard-client-7
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-7:/contacts:ro
-      - ./client-state/bulletinboard-client-7:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-7
+      CLIENT_STATE_DIR: /state/bulletinboard-client-7
 
   bulletinboard-client-8:
     <<: *client-template
@@ -197,9 +192,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-8
       POD_NAME: bulletinboard-client-8
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-8:/contacts:ro
-      - ./client-state/bulletinboard-client-8:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-8
+      CLIENT_STATE_DIR: /state/bulletinboard-client-8
 
   bulletinboard-client-9:
     <<: *client-template
@@ -207,9 +201,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-9
       POD_NAME: bulletinboard-client-9
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-9:/contacts:ro
-      - ./client-state/bulletinboard-client-9:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-9
+      CLIENT_STATE_DIR: /state/bulletinboard-client-9
 
   bulletinboard-client-10:
     <<: *client-template
@@ -217,9 +210,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-10
       POD_NAME: bulletinboard-client-10
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-10:/contacts:ro
-      - ./client-state/bulletinboard-client-10:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-10
+      CLIENT_STATE_DIR: /state/bulletinboard-client-10
 
   bulletinboard-client-11:
     <<: *client-template
@@ -227,9 +219,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-11
       POD_NAME: bulletinboard-client-11
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-11:/contacts:ro
-      - ./client-state/bulletinboard-client-11:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-11
+      CLIENT_STATE_DIR: /state/bulletinboard-client-11
 
   bulletinboard-client-12:
     <<: *client-template
@@ -237,9 +228,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-12
       POD_NAME: bulletinboard-client-12
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-12:/contacts:ro
-      - ./client-state/bulletinboard-client-12:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-12
+      CLIENT_STATE_DIR: /state/bulletinboard-client-12
 
   bulletinboard-client-13:
     <<: *client-template
@@ -247,9 +237,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-13
       POD_NAME: bulletinboard-client-13
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-13:/contacts:ro
-      - ./client-state/bulletinboard-client-13:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-13
+      CLIENT_STATE_DIR: /state/bulletinboard-client-13
 
   bulletinboard-client-14:
     <<: *client-template
@@ -257,9 +246,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-14
       POD_NAME: bulletinboard-client-14
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-14:/contacts:ro
-      - ./client-state/bulletinboard-client-14:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-14
+      CLIENT_STATE_DIR: /state/bulletinboard-client-14
 
   bulletinboard-client-15:
     <<: *client-template
@@ -267,9 +255,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-15
       POD_NAME: bulletinboard-client-15
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-15:/contacts:ro
-      - ./client-state/bulletinboard-client-15:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-15
+      CLIENT_STATE_DIR: /state/bulletinboard-client-15
 
   bulletinboard-client-16:
     <<: *client-template
@@ -277,9 +264,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-16
       POD_NAME: bulletinboard-client-16
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-16:/contacts:ro
-      - ./client-state/bulletinboard-client-16:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-16
+      CLIENT_STATE_DIR: /state/bulletinboard-client-16
 
   bulletinboard-client-17:
     <<: *client-template
@@ -287,9 +273,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-17
       POD_NAME: bulletinboard-client-17
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-17:/contacts:ro
-      - ./client-state/bulletinboard-client-17:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-17
+      CLIENT_STATE_DIR: /state/bulletinboard-client-17
 
   bulletinboard-client-18:
     <<: *client-template
@@ -297,9 +282,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-18
       POD_NAME: bulletinboard-client-18
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-18:/contacts:ro
-      - ./client-state/bulletinboard-client-18:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-18
+      CLIENT_STATE_DIR: /state/bulletinboard-client-18
 
   bulletinboard-client-19:
     <<: *client-template
@@ -307,9 +291,8 @@ services:
       <<: *client-environment
       CLIENT_NAME: bulletinboard-client-19
       POD_NAME: bulletinboard-client-19
-    volumes:
-      - ./demo-kanalen/bulletinboard-client-19:/contacts:ro
-      - ./client-state/bulletinboard-client-19:/client-state
+      CONTACTS_DIR: /data/demo-kanalen/bulletinboard-client-19
+      CLIENT_STATE_DIR: /state/bulletinboard-client-19
 
 
   # ---- manual client: not started by "up", only by "docker compose run" ------
@@ -323,12 +306,12 @@ services:
       ROLE: client
       MODE: manual
       SERVERS: p0:1099,p1:1099,p2:1099
-      CLIENT_STATE_DIR: /client-state
-      CONTACTS_DIR: /contacts
+      CLIENT_STATE_DIR: /state/${CLIENT_NAME:-Manual}
+      CONTACTS_DIR: /data/demo-kanalen/${CLIENT_NAME:-Manual}
       CLIENT_NAME: ${CLIENT_NAME:-Manual}
     volumes:
-      - ${CONTACTS_PATH:-./demo-kanalen}:/contacts:ro
-      - ${STATE_PATH:-./client-state}:/client-state
+      - clients-data:/data
+      - clients-state:/state
 
   # manual Bob & Alice
 
@@ -341,8 +324,8 @@ services:
       ROLE: client
       MODE: manual
       SERVERS: p0:1099,p1:1099,p2:1099
-      CONTACTS_DIR: /contacts
-      CLIENT_STATE_DIR: /client-state
+      CONTACTS_DIR: /state/Bob
+      CLIENT_STATE_DIR: /state/Bob
       CLIENT_NAME: Bob
     volumes:
       - ./demo-kanalen/Bob:/contacts:ro
@@ -357,17 +340,20 @@ services:
       ROLE: client
       MODE: manual
       SERVERS: p0:1099,p1:1099,p2:1099
-      CONTACTS_DIR: /contacts
-      CLIENT_STATE_DIR: /client-state
+      CONTACTS_DIR: /data/demo-kanalen/Alice
+      CLIENT_STATE_DIR: /state/Alice
       CLIENT_NAME: Alice
     volumes:
-      - ./demo-kanalen/Alice:/contacts:ro
-      - ./client-state/alice:/client-state
+      - clients-data:/data
+      - clients-state:/state
 
 # ---- persistent storage ----
 
 volumes:
   clients-data:
+    driver: local
+
+  clients-state:
     driver: local
 
   p0-data:

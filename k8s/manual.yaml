@@ -25,18 +25,16 @@ spec:
             fieldRef:
               fieldPath: metadata.name
         - name: CONTACTS_DIR
-          value: "/contacts"
+          value: "/data/demo-kanalen/$(CLIENT_NAME)"
         - name: CLIENT_STATE_DIR
-          value: "/client-state"
+          value: "/state/$(CLIENT_NAME)"
 
       volumeMounts:
-        - mountPath: /contacts
+        - mountPath: /data
           name: clients-data
-          subPathExpr: demo-kanalen/$(CLIENT_NAME)
           readOnly: false
         - name: clients-state
-          mountPath: /client-state
-          subPathExpr: $(CLIENT_NAME)
+          mountPath: /state
 
   volumes:
     - name: clients-data

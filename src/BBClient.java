@@ -373,6 +373,8 @@ public class BBClient {
         Path contactsDirectory = Path.of(Config.require("CONTACTS_DIR"));
         Path stateDirectory = Path.of(Config.env("CLIENT_STATE_DIR", contactsDirectory.resolve(".state").toString()));
 
+        Files.createDirectories(stateDirectory);
+
         String serverList = Config.env("SERVERS", "localhost:1099,localhost:1100,localhost:1101");
         String mode = Config.env("MODE", "auto");
         String name = Config.require("CLIENT_NAME");

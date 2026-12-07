@@ -26,14 +26,14 @@ spec:
               value: "${CLIENT_NAMES}"
 
             - name: CONTACTS_DIR
-              value: "/demo-kanalen"
+              value: "/data/demo-kanalen"
 
             - name: TOTAL_CELLS
               value: "60"
 
           volumeMounts:
             - name: clients-data
-              mountPath: /demo-kanalen
+              mountPath: /data
 
       volumes:
         - name: clients-data

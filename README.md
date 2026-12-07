@@ -57,6 +57,11 @@ docker run -d \
   --network bbnet \
   -e ROLE=server \
   -e PARTITION=0 \
+  -e PARTITIONS=3 \
+  -e REGISTRY_PORT=1099 \
+  -e EXPORT_PORT=2099 \
+  -e DATA_DIR=/app/data \
+  -v p0-data:/app/data \
   bulletinboard:1.0
 ```
 
@@ -68,6 +73,11 @@ docker run -d \
   --network bbnet \
   -e ROLE=server \
   -e PARTITION=1 \
+  -e PARTITIONS=3 \
+  -e REGISTRY_PORT=1099 \
+  -e EXPORT_PORT=2099 \
+  -e DATA_DIR=/app/data \
+  -v p1-data:/app/data \
   bulletinboard:1.0
 ```
 
@@ -77,6 +87,11 @@ docker run -d \
   --network bbnet \
   -e ROLE=server \
   -e PARTITION=2 \
+  -e PARTITIONS=3 \
+  -e REGISTRY_PORT=1099 \
+  -e EXPORT_PORT=2099 \
+  -e DATA_DIR=/app/data \
+  -v p2-data:/app/data \
   bulletinboard:1.0
 ```
 
@@ -210,19 +225,7 @@ docker compose logs -f bulletinboard-client-1
 
 ### Een manuele client starten
 
-Er zijn twee vooraf gedefinieerde clients: Alice en Bob. Zij hebben enkel elkaars contact.
-
-Start alice:
-```bash
-docker compose run --rm alice
-```
-
-Start Bob:
-```bash
-docker compose run --rm bob
-```
-
-Om een andere willekeurige manuele client te starten moet eerst een setup gebeuren voor de contacten.
+Om een willekeurige manuele client te starten moet eerst een setup gebeuren voor de contacten.
 Dit doe je met:
 
 ```bash
@@ -237,12 +240,25 @@ Zorg dat de clients in deze lijst reeds bestaan.
 Hierna kan de manuele client opgesteld worden.
 
 ```bash
-CONTACTS_PATH=./demo-kanalen/<naam> \
-STATE_PATH=./client-state/<naam> \
-docker compose run --rm \
-  -e CLIENT_NAME=<naam> \
-  manual
+CLIENT_NAME=David \
+docker compose run --rm manual
 ```
+
+LET OP: een client laadt slechts een keer zijn contacten in. Herstart een client als je een nieuw contact toegevoegd hebt.
+
+Er zijn twee vooraf gedefinieerde clients: Alice en Bob. LET OP: voor eerst de setup uit!
+
+Start alice:
+```bash
+docker compose run --rm alice
+```
+
+Start Bob:
+```bash
+docker compose run --rm bob
+```
+
+
 
 
 Hieronder een voorbeeld voor een client David die contact wilt met de auto client 5 en 10:
