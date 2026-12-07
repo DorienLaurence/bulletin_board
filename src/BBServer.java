@@ -21,7 +21,7 @@ public class BBServer implements BulletinBoard {
     private final int partitions;
 
     private final List<BBServer.Cell> cells;
-    private final AtomicLong requests = new AtomicLong(); //TODO: voor in toekomst, load balancing
+    private final AtomicLong requests = new AtomicLong();
 
     private final WriteAheadLog wal;
     private long sequence;
@@ -29,9 +29,6 @@ public class BBServer implements BulletinBoard {
 
     private static final long SNAPSHOT_THRESHOLD = Config.envLong("SNAPSHOT_THRESHOLD", 64L * 1024 * 1024); // neem snapshot als wal > 64 MB
     private final SnapshotStore snapshotStore;
-
-    public record AddReceipt(int index, byte[] fingerprint) { }
-    public record AckReceipt(int index, byte[] hash) { }
 
     private final Map<String, AddReceipt> acceptedAdds = new HashMap<>(); //ackHash + (index, encrypted message, tag)
     private final Map<UUID, AckReceipt> acceptedAcks = new HashMap<>(); //messageID + (index, ackHash)

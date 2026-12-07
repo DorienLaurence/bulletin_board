@@ -7,10 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
 import java.util.zip.CRC32C;
 
 public class SnapshotStore {
@@ -120,6 +117,30 @@ public class SnapshotStore {
 
         }
 
+        out.writeInt(snapshot.acceptedAdds().size());
+
+        for (var entry : snapshot.acceptedAdds().entrySet()) {
+            byte[] ackHash = Base64.getDecoder().decode(entry.getKey());
+
+            out.writeInt(entry.getValue().index());
+
+            writeBytes(out, ackHash);
+            writeBytes(out, entry.getValue().fingerprint());
+        }
+
+        out.writeInt(snapshot.acceptedAcks().size());
+
+        for (var entry : snapshot.acceptedAcks().entrySet()) {
+            UUID messageId = entry.getKey();
+            AckReceipt receipt = entry.getValue();
+
+            out.writeLong(messageId.getMostSignificantBits());
+            out.writeLong(messageId.getLeastSignificantBits());
+
+            out.writeInt(receipt.index());
+            writeBytes(out, receipt.hash());
+        }
+
         out.flush();
 
         return bytes.toByteArray();
@@ -164,9 +185,56 @@ public class SnapshotStore {
             entries.add(new Snapshot.SnapshotEntry(index, id, value, tag, ackHash));
         }
 
+        int addCount = in.readInt();
+        if (addCount < 0 || addCount > MAX_ENTRIES || addCount > in.available() / 76) {
+            throw new IOException("Invalid acceptedAdds count");
+        }
+
+        Map<String, AddReceipt> acceptedAdds = new HashMap<>();
+
+        for (int i = 0; i < addCount; i++) {
+            int index = in.readInt();
+            byte[] ackHash = readBytes(in);
+            byte[] fingerprint = readBytes(in);
+
+            if (index < 0 || ackHash.length != 32 || fingerprint.length != 32) {
+                throw new IOException("Invalid acceptedAdd entry");
+            }
+
+            String key = Base64.getEncoder().encodeToString(ackHash);
+            AddReceipt receipt = new AddReceipt(index, fingerprint);
+
+            if (acceptedAdds.putIfAbsent(key, receipt) != null) {
+                throw new IOException("Duplicate acceptedAdd entry");
+            }
+        }
+
+        int ackCount = in.readInt();
+        if (ackCount < 0 || ackCount > MAX_ENTRIES || ackCount > in.available() / 56) {
+            throw new IOException("Invalid acceptedAcks count");
+        }
+
+        Map<UUID, AckReceipt> acceptedAcks = new HashMap<>();
+
+        for (int i = 0; i < ackCount; i++) {
+            UUID messageId = new UUID(in.readLong(), in.readLong());
+            int index = in.readInt();
+            byte[] hash = readBytes(in);
+
+            if (index < 0 || hash.length != 32) {
+                throw new IOException("Invalid acceptedAck entry");
+            }
+
+            AckReceipt receipt = new AckReceipt(index, hash);
+
+            if (acceptedAcks.putIfAbsent(messageId, receipt) != null) {
+                throw new IOException("Duplicate acceptedAck entry");
+            }
+        }
+
         if (in.available() != 0) throw new IOException("Unexpected snapshot data");
 
-        return new Snapshot(sequence, entries);
+        return new Snapshot(sequence, entries, acceptedAdds, acceptedAcks);
     }
 
     private static void writeBytes(DataOutputStream out, byte[] data) throws IOException {
