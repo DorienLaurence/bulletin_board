@@ -1,7 +1,44 @@
 # Replicatie implementatie
 
-![alt text](https://https://github.com/DorienLaurence/bulletin_board/tree/feature/replication/replica-architectuur.png?raw=true)
+Om replicatie te ondersteunen is de architectuur veranderd. Er zijn drie processen, elk in een aparte container,
+die een replica van elke partitie bevat. 
 
+<img src="replica-architectuur.png" alt="Replica architectuur" width="500">
+
+Om de replica's consistent te houden maken we gebruik van Raft als consensus protocol.
+Elke replica krijgt een Raft node, de nodes voor eenzelfde partitie vormen een Raft groep.
+De replica's (nodes) moeten onderling kunnen communiceren, dit gebeurt via RMI.
+
+Er is een primaire replica per partitie die alle aanpassingen doorvoert, dit is ook de replica waarmee de client communiceert.
+Om deze primaire replica op te stellen houden de Raft nodes een **leader election**.
+
+Initieel zijn alle nodes followers, als de election timeout van een van de followers verloopt, wordt het een candidate.
+Deze candidate vraagt aan de andere followers in de groep om stemmen. Als het de meerderheid van de stemmen ontvangt, wordt het de leader.
+De leader stuurt periodiek een heartbeat naar zijn followers om te bevestigen dat hij nog aanwezig is.
+Als de followers geen heartbeats meer ontvangen en hun election timeout verloopt, wordt een nieuwe election gehouden.
+
+Een client stelt al zijn verzoeken aan de leader node*. De leader zorgt ervoor dat het verzoek ook bij zijn followers terechtkomt.
+Dit gebeurt via **log replication**.
+Hierbij zal, bij een verzoek van een client, de leader een entry met het verzoek toevoegen aan zijn Raft node.
+Om deze entry te committen, repliceert de node het naar zijn followers. Als de meerderheid van de followers de entry registreren (in hun eigen log zetten),
+is de entry gecommit. Nu past de leader zijn state aan (voert het verzoek uit) en stelt hij zijn followers hiervan op de hoogte.
+
+
+\* De client hoeft niet met de leader verbonden te zijn. Als de client met een gewone follower verbonden is, zal deze follower het verzoek doorsturen naar de leader.
+De client weet dus niets over de Raft logica op de server.
+
+### Probleem
+
+Het probleem met de huidige implementatie zit bij de leader election. De initiële elction verloopt goed en een leader wordt vastgesteld.
+Als deze leader stopt, wordt een nieuwe election gestart. Deze herverkiezing is instabiel. De overblijvende replica's konden leaders kiezen en een election vondt succesvol plaats,
+maar later werd opnieuw een verkiezing gestart. De oorzaak hiervan is nog onduidelijk.
+
+### Verdere implementatie
+
+Verdere implementatie is nog nodig. Er is nog geen rekening gehouden met verschillende crash-scenario's.
+Daarnaast zijn de `ADD` en `ACK` logica wel geimplementeerd, maar nog niet getest. De `GET` logica is nog niet geimplementeerd.
+
+Deze branch loopt ook achter op de main, er zijn zaken die hier nog niet aangepast zijn.
 
 # Bulletin Board in Kubernetes en Docker
 
