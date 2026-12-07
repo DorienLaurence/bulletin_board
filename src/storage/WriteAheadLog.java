@@ -10,7 +10,6 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import java.util.zip.CRC32;
 import java.util.zip.CRC32C;
 
 public class WriteAheadLog implements AutoCloseable{
@@ -56,32 +55,35 @@ public class WriteAheadLog implements AutoCloseable{
     }
 
     public synchronized List<Operation> recover(long snapshotSequence) throws IOException {
+        if (snapshotSequence < 0 || snapshotSequence == Long.MAX_VALUE) {
+            throw new IOException("Invalid snapshot sequence: " + snapshotSequence);
+        }
+
         List<Operation> operations = new ArrayList<>();
 
         long position = 0;
         long size = channel.size();
         long lastValidPosition = 0;
-        long expectedSequence = snapshotSequence + 1;
+        long expectedSequence = -1;
+        boolean firstRecord = true;
 
         while (position < size) {
             if (size - position < Integer.BYTES) {
                 break;
             }
 
-            ByteBuffer lengthBuffer = ByteBuffer.allocate(4);
-
+            ByteBuffer lengthBuffer = ByteBuffer.allocate(Integer.BYTES);
             if (!readFully(lengthBuffer, position)) {
                 break;
             }
 
             lengthBuffer.flip();
             int length = lengthBuffer.getInt();
-
             if (length <= 0 || length > MAX_RECORD_SIZE) {
                 throw new IOException("Invalid WAL record length at " + position);
             }
 
-            long recordEnd = position + 4L + length + 4L;
+            long recordEnd = position + Integer.BYTES + (long) length + Integer.BYTES;
 
             if (recordEnd > size) {
                 break;
@@ -89,15 +91,15 @@ public class WriteAheadLog implements AutoCloseable{
 
             ByteBuffer payloadBuffer = ByteBuffer.allocate(length);
 
-            if (!readFully(payloadBuffer, position+4)) {
+            if (!readFully(payloadBuffer, position+Integer.BYTES)) {
                 break;
             }
 
             byte[] payload = payloadBuffer.array();
 
-            ByteBuffer crcBuffer = ByteBuffer.allocate(4);
+            ByteBuffer crcBuffer = ByteBuffer.allocate(Integer.BYTES);
 
-            if (!readFully(crcBuffer, position + 4L + length)) {
+            if (!readFully(crcBuffer, position + Integer.BYTES + length)) {
                 break;
             }
 
@@ -116,19 +118,27 @@ public class WriteAheadLog implements AutoCloseable{
             }
 
             Operation op = decode(payload);
+
+            if (firstRecord) {
+                if (op.sequence() == 1) expectedSequence = 1;
+                else if (op.sequence() == snapshotSequence +1) expectedSequence = snapshotSequence + 1;
+                else throw new IOException("Unexpected first WAL sequence: " + op.sequence() + ", snapshot sequence: " + snapshotSequence);
+
+                firstRecord = false;
+            }
+
             if (op.sequence() != expectedSequence) {
-                throw new IOException("Unexpected WAL sequence: " + op.sequence());
+                throw new IOException("Unexpected WAL sequence: " + op.sequence() + ", expected: " + expectedSequence);
             }
 
             expectedSequence++;
 
-            if (op.sequence() <= snapshotSequence) {
-                position = recordEnd;
-                lastValidPosition = position;
-                continue;
+            if (op.sequence() > snapshotSequence) {
+                operations.add(op);
             }
 
-            operations.add(op);
+            position = recordEnd;
+            lastValidPosition = position;
         }
 
         if (lastValidPosition < size) {
@@ -346,7 +356,7 @@ public class WriteAheadLog implements AutoCloseable{
             crcBuffer.flip();
 
             int storecCrc = crcBuffer.getInt();
-            CRC32 crc = new CRC32();
+            CRC32C crc = new CRC32C();
             crc.update(payload, 0, payload.length);
             if ((int) crc.getValue() != storecCrc) {
                 throw new IOException("WAL checksum error at" + position);
