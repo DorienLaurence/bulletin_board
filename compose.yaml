@@ -75,6 +75,18 @@ services:
       - clients-data:/data
     restart: "no"
 
+  manual-setup:
+    image: bulletinboard:1.0
+    profiles: [tools]
+    environment:
+      ROLE: setupManual
+      MANUAL_CLIENT: ${MANUAL_CLIENT:-}
+      CLIENT_NAMES: ${CLIENT_NAMES:-}
+      CONTACTS_DIR: /demo-kanalen
+      TOTAL_CELLS: 60
+    volumes:
+      - ./demo-kanalen:/demo-kanalen
+
   # ---- common client configuration ----
   x-client-template: &client-template
     image: bulletinboard:1.0

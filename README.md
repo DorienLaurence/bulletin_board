@@ -201,6 +201,57 @@ Voeg de `-f`-flag toe om de logs continu te volgen:
 docker compose logs -f bulletinboard-client-1
 ```
 
+### Een manuele client starten
+
+Er zijn twee vooraf gedefinieerde clients: Alice en Bob. Zij hebben enkel elkaars contact.
+
+Start alice:
+```bash
+docker compose run --rm alice
+```
+
+Start Bob:
+```bash
+docker compose run --rm bob
+```
+
+Om een andere willekeurige manuele client te starten moet eerst een setup gebeuren voor de contacten.
+Dit doe je met:
+
+```bash
+MANUAL_CLIENT=<naam> \
+CLIENT_NAMES=<contact_naam1>,<contact_naam2>, <...> \
+docker compose run --rm manual-setup
+```
+
+Vul de naam van de client en een lijst met namen van clients waarmee contact gelegd wordt in.
+Zorg dat de clients in deze lijst reeds bestaan.
+
+Hierna kan de manuele client opgesteld worden.
+
+```bash
+CONTACTS_PATH=./demo-kanalen/<naam> \
+STATE_PATH=./client-state/<naam> \
+docker compose run --rm \
+  -e CLIENT_NAME=<naam> \
+  manual
+```
+
+
+Hieronder een voorbeeld voor een client David die contact wilt met de auto client 5 en 10:
+
+```bash
+MANUAL_CLIENT=David \
+CLIENT_NAMES=bulletinboard-client-5,bulletinboard-client-10 \
+docker compose run --rm manual-setup
+
+CONTACTS_PATH=./demo-kanalen/David \
+STATE_PATH=./client-state/David \
+docker compose run --rm \
+  -e CLIENT_NAME=David \
+  manual
+```
+
 ### Docker Compose stoppen
 
 Stop alle Compose-containers (clients en servers):

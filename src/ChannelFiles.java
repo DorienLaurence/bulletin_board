@@ -8,10 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.NoSuchAlgorithmException;
-import java.util.Base64;
-import java.util.List;
-import java.util.Properties;
-import java.util.UUID;
+import java.util.*;
 
 final class ChannelFiles {
     private ChannelFiles() {}
@@ -80,6 +77,24 @@ final class ChannelFiles {
 
                 createPair(directory, first, second, totalCells);
             }
+        }
+    }
+
+    static void createManualContacts(Path directory, String manualClient, List<String> contacts, int totalCells) throws IOException, NoSuchAlgorithmException {
+        validateName(manualClient);
+
+        if (contacts.isEmpty()) throw new IllegalArgumentException("Specify at least one contact");
+
+        Set<String> uniqueNames = new HashSet<>();
+
+        for (String contact : contacts) {
+            validateName(contact);
+
+            if (manualClient.equalsIgnoreCase(contact)) throw new IllegalArgumentException("A client cannot be its own contact.");
+
+            if (!uniqueNames.add(contact.toLowerCase())) throw new IllegalArgumentException("Duplicate contact " + contact);
+
+            createPair(directory, manualClient, contact, totalCells);
         }
     }
 
