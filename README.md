@@ -371,6 +371,7 @@ Maak de Persistent Volume Claim (PVC) aan voor de clientgegevens:
 
 ```bash
 kubectl apply -f k8s/clients-pvc.yaml
+kubectl apply -f k8s/clients-state-pvc.yaml
 ```
 
 ### 3.5 Configuratie toepassen
@@ -487,7 +488,7 @@ export CLIENT_NAMES="<contact_naam1>,<contact_naam2>, <...>"
 
 kubectl delete job bulletinboard-manual-setup --ignore-not-found
 
-envsubst < manual-setup-job.yaml | kubectl apply -f -
+envsubst < k8s/manual-setup-job.yaml | kubectl apply -f -
 
 kubectl wait --for=condition=complete job/bulletinboard-manual-setup --timeout=120s
 ```
@@ -495,7 +496,7 @@ kubectl wait --for=condition=complete job/bulletinboard-manual-setup --timeout=1
 Geef een client naam mee door <naam> te veranderen:
 
 ```bash
-sed 's/name: manual/name: <naam>/' manual.yaml | kubectl apply -f -
+sed 's/name: manual/name: <naam>/' k8s/manual.yaml | kubectl apply -f -
 
 kubectl attach -it <naam> -c client
 ```
@@ -508,14 +509,14 @@ export CLIENT_NAMES="bulletinboard-client-5,bulletinboard-client-10"
 
 kubectl delete job bulletinboard-manual-setup --ignore-not-found
 
-envsubst < manual-setup-job.yaml | kubectl apply -f -
+envsubst < k8s/manual-setup-job.yaml | kubectl apply -f -
 
 kubectl wait --for=condition=complete job/bulletinboard-manual-setup --timeout=120s
 
 
-sed 's/name: manual/name: david/' manual.yaml | kubectl apply -f -
+sed 's/name: manual/name: david/' k8s/manual.yaml | kubectl apply -f -
 
-kubectl attach -it alice -c client
+kubectl attach -it david -c client
 ```
 
 ## 3.11 Bekijk de properties files

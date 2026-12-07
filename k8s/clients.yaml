@@ -42,10 +42,6 @@ spec:
               value: "client"
             - name: MODE
               value: auto
-            - name: CONTACTS_DIR
-              value: "/data/demo-kanalen/$(POD_NAME)"
-            - name: CLIENT_STATE_DIR
-              value: "/state/$(POD_NAME)"
             - name: CLIENT_NAME
               valueFrom:
                 fieldRef:
@@ -54,6 +50,11 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            - name: CONTACTS_DIR
+              value: "/data/demo-kanalen/$(POD_NAME)"
+            - name: CLIENT_STATE_DIR
+              value: "/state/$(POD_NAME)"
+
             - name: JAVA_TOOL_OPTIONS
               value: "-Xmx64m"
 
