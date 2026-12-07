@@ -10,6 +10,7 @@ services:
       REGISTRY_PORT: "1099"
       EXPORT_PORT: "2099"
       DATA_DIR: /app/data
+      #SNAPSHOT_THRESHOLD: 4096  # default = 64Mb, uncomment voor testen
       JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p0
     volumes:
       - p0-data:/app/data
@@ -23,6 +24,7 @@ services:
       REGISTRY_PORT: "1099"
       EXPORT_PORT: "2099"
       DATA_DIR: /app/data
+      #SNAPSHOT_THRESHOLD: 4096
       JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p1
     volumes:
       - p1-data:/app/data
@@ -36,6 +38,7 @@ services:
       REGISTRY_PORT: "1099"
       EXPORT_PORT: "2099"
       DATA_DIR: /app/data
+      #SNAPSHOT_THRESHOLD: 4096
       JAVA_TOOL_OPTIONS: -Djava.rmi.server.hostname=p2
     volumes:
       - p2-data:/app/data
@@ -266,8 +269,38 @@ services:
     tty: true
     environment:
       ROLE: client
-      MODE: interactive
+      MODE: manual
       SERVERS: p0:1099,p1:1099,p2:1099
+
+  # manual Bob & Alice
+
+  bob:
+    image: bulletinboard:1.0
+    depends_on: [ p0, p1, p2 ]
+    stdin_open: true
+    tty: true
+    environment:
+      ROLE: client
+      MODE: manual
+      SERVERS: p0:1099,p1:1099,p2:1099
+      CONTACTS_DIR: /contacts
+      CLIENT_NAME: Bob
+    volumes:
+      - ./demo-kanalen/Bob:/contacts:ro
+
+  alice:
+    image: bulletinboard:1.0
+    depends_on: [ p0, p1, p2 ]
+    stdin_open: true
+    tty: true
+    environment:
+      ROLE: client
+      MODE: manual
+      SERVERS: p0:1099,p1:1099,p2:1099
+      CONTACTS_DIR: /contacts
+      CLIENT_NAME: Alice
+    volumes:
+      - ./demo-kanalen/Alice:/contacts:ro
 
 # ---- persistent storage ----
 
