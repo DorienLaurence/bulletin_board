@@ -309,7 +309,7 @@ services:
       POD_NAME: bulletinboard-client-19
     volumes:
       - ./demo-kanalen/bulletinboard-client-19:/contacts:ro
-      - ./client-state/bulletinboard-client-0:/client-state
+      - ./client-state/bulletinboard-client-19:/client-state
 
 
   # ---- manual client: not started by "up", only by "docker compose run" ------

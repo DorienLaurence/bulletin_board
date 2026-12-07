@@ -457,10 +457,42 @@ kubectl logs -f bulletinboard-client-1
 
 ### 3.10 Interactieve client starten
 
-Pas de configuratie voor de interactieve client toe:
+Een manuale client heeft ook eerst een setup nodig om contact te leggen met bestaande clients.
+```bash
+export MANUAL_CLIENT=<naam>
+export CLIENT_NAMES="<contact_naam1>,<contact_naam2>, <...>"
+
+kubectl delete job bulletinboard-manual-setup --ignore-not-found
+
+envsubst < manual-setup-job.yaml | kubectl apply -f -
+
+kubectl wait --for=condition=complete job/bulletinboard-manual-setup --timeout=120s
+```
+
+Geef een client naam mee door <naam> te veranderen:
 
 ```bash
-kubectl apply -f k8s/manual.yaml
+sed 's/name: manual/name: <naam>/' manual.yaml | kubectl apply -f -
+
+kubectl attach -it <naam> -c client
+```
+
+
+Een voorbeeld voor een client David die contact wilt met auto client 5 en 10:
+```bash
+export MANUAL_CLIENT=david
+export CLIENT_NAMES="bulletinboard-client-5,bulletinboard-client-10"
+
+kubectl delete job bulletinboard-manual-setup --ignore-not-found
+
+envsubst < manual-setup-job.yaml | kubectl apply -f -
+
+kubectl wait --for=condition=complete job/bulletinboard-manual-setup --timeout=120s
+
+
+sed 's/name: manual/name: david/' manual.yaml | kubectl apply -f -
+
+kubectl attach -it alice -c client
 ```
 
 ## 3.11 Bekijk de properties files

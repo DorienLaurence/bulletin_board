@@ -1,0 +1,41 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bulletinboard-manual-setup
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: ds-bb-worker
+
+      containers:
+        - name: setup
+          image: bulletinboard:1.0
+          imagePullPolicy: IfNotPresent
+
+          env:
+            - name: ROLE
+              value: "setupManual"
+
+            - name: MANUAL_CLIENT
+              value: "${MANUAL_CLIENT}"
+
+            - name: CLIENT_NAMES
+              value: "${CLIENT_NAMES}"
+
+            - name: CONTACTS_DIR
+              value: "/demo-kanalen"
+
+            - name: TOTAL_CELLS
+              value: "60"
+
+          volumeMounts:
+            - name: clients-data
+              mountPath: /demo-kanalen
+
+      volumes:
+        - name: clients-data
+          persistentVolumeClaim:
+            claimName: bulletinboard-clients-data

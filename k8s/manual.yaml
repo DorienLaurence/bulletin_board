@@ -4,6 +4,8 @@ metadata:
   name: manual
 spec:
   restartPolicy: Never
+  nodeSelector:
+    kubernetes.io/hostname: ds-bb-worker
   containers:
     - name: client
       image: bulletinboard:1.0
@@ -17,4 +19,30 @@ spec:
         - name: ROLE
           value: client
         - name: MODE
-          value: interactive
+          value: manual
+        - name: CLIENT_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: CONTACTS_DIR
+          value: "/contacts"
+        - name: CLIENT_STATE_DIR
+          value: "/client-state"
+
+      volumeMounts:
+        - mountPath: /contacts
+          name: clients-data
+          subPathExpr: demo-kanalen/$(CLIENT_NAME)
+          readOnly: false
+        - name: clients-state
+          mountPath: /client-state
+          subPathExpr: $(CLIENT_NAME)
+
+  volumes:
+    - name: clients-data
+      persistentVolumeClaim:
+        claimName: bulletinboard-clients-data
+
+    - name: clients-state
+      persistentVolumeClaim:
+        claimName: bulletinboard-clients-state

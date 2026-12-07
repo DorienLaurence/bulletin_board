@@ -44,6 +44,8 @@ spec:
               value: auto
             - name: CONTACTS_DIR
               value: "/contacts"
+            - name: CLIENT_STATE_DIR
+              value: "/client-state"
             - name: CLIENT_NAME
               valueFrom:
                 fieldRef:
@@ -60,8 +62,14 @@ spec:
               name: clients-data
               subPathExpr: demo-kanalen/$(POD_NAME)
               readOnly: false
+            - name: clients-state
+              mountPath: /client-state
+              subPathExpr: $(POD_NAME)
       volumes:
         - name: clients-data
           persistentVolumeClaim:
             claimName: bulletinboard-clients-data
+        - name: clients-state
+          persistentVolumeClaim:
+            claimName: bulletinboard-clients-state
 
