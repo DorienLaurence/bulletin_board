@@ -284,9 +284,11 @@ services:
       MODE: manual
       SERVERS: p0:1099,p1:1099,p2:1099
       CONTACTS_DIR: /contacts
+      CLIENT_STATE_DIR: /client-state
       CLIENT_NAME: Bob
     volumes:
       - ./demo-kanalen/Bob:/contacts:ro
+      - ./client-state/bob:/client-state
 
   alice:
     image: bulletinboard:1.0
@@ -298,9 +300,11 @@ services:
       MODE: manual
       SERVERS: p0:1099,p1:1099,p2:1099
       CONTACTS_DIR: /contacts
+      CLIENT_STATE_DIR: /client-state
       CLIENT_NAME: Alice
     volumes:
       - ./demo-kanalen/Alice:/contacts:ro
+      - ./client-state/alice:/client-state
 
 # ---- persistent storage ----
 
