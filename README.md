@@ -1,3 +1,8 @@
+# Replicatie implementatie
+
+![alt text](https://https://github.com/DorienLaurence/bulletin_board/tree/feature/replication/replica-architectuur.png?raw=true)
+
+
 # Bulletin Board in Kubernetes en Docker
 
 ## 1. Opstart
