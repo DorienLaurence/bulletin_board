@@ -1,3 +1,10 @@
+## Opmerking
+
+We hebben  geprobeerd replicatie toe te voegen, maar dit is niet volledig gelukt.
+Onze poging staat op een aparte branch: `feature/replication`
+
+Meer informatie staat op de README van die branch.
+
 # Bulletin Board in Kubernetes en Docker
 
 ## 1. Opstart
