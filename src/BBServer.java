@@ -27,7 +27,7 @@ public class BBServer implements BulletinBoard {
     private long sequence;
     private final Object lock = new Object();
 
-    private static final long SNAPSHOT_THRESHOLD = 64L * 1024 * 1024; // neem snapshot als wal > 64 MB
+    private static final long SNAPSHOT_THRESHOLD = Config.envLong("SNAPSHOT_THRESHOLD", 64L * 1024 * 1024); // neem snapshot als wal > 64 MB
     private final SnapshotStore snapshotStore;
 
     public record AddReceipt(int index, byte[] fingerprint) { }
@@ -284,7 +284,9 @@ public class BBServer implements BulletinBoard {
         synchronized (lock) {
             Snapshot snapshot = createSnapshot();
             snapshotStore.save(snapshot);
+            Log.info("Creating snapshot at sequence %d, WAL size %d", snapshot.sequence(), wal.size());
             wal.compact(snapshot.sequence());
+            Log.info("WAL compacted, new size %d", wal.size());
         }
     }
 

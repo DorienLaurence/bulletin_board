@@ -26,4 +26,8 @@ final class Config {
         }
         return v.trim();
     }
+
+    public static long envLong(String key, long def) {
+        return Long.parseLong(env(key, Long.toString(def)));
+    }
 }
