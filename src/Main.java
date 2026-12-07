@@ -10,7 +10,7 @@ public class Main {
             case "client" -> BBClient.run();
             case "setup" -> {
                 if (args.length < 4) {
-                    throw new IllegalArgumentException("Gebruik: Main setup <nieuwe map> <naam 1> <naam 2> <totaal cellen>");
+                    throw new IllegalArgumentException("Usage with ROLE=setup: Main <new directory> <total cells> <user 1> <user 2> [more users...]");
                 }
 
                 Path directory = Path.of(args[0]);
@@ -19,7 +19,7 @@ public class Main {
                 var users = java.util.Arrays.asList(java.util.Arrays.copyOfRange(args, 2, args.length));
 
                 if (users.size() < 2) {
-                    throw new IllegalArgumentException("Geef minstens twee gebruikers op.");
+                    throw new IllegalArgumentException("Specify at least two users");
                 }
 
                 Set<String> uniqueNames = new HashSet<>();
@@ -27,7 +27,7 @@ public class Main {
                 for (String user : users) {
                     ChannelFiles.validateName(user);
                     if (!uniqueNames.add(user.toLowerCase())) {
-                        throw new IllegalArgumentException("Dubbele gebruikersnaam: " + user);
+                        throw new IllegalArgumentException("Duplicate username: " + user);
                     }
                 }
 
@@ -39,7 +39,7 @@ public class Main {
 
             }
             default -> {
-                System.out.println("Unknown role: '" + role + "' (expected server or client)");
+                System.out.println("Unknown role: '" + role + "' (expected server, client, or setup)");
                 System.exit(2);
             }
 

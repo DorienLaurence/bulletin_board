@@ -34,7 +34,7 @@ final class ChannelState {
         Objects.requireNonNull(token, "token");
 
         if (token.length != TOKEN_BYTES) {
-            throw new IllegalArgumentException("Het token moet 32 bytes zijn");
+            throw new IllegalArgumentException("The token must be 32 bytes");
         }
 
         this.index = index;

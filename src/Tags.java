@@ -8,9 +8,9 @@ public final class Tags {
     private Tags() { }
 
     public static byte[] fromToken(byte[] token) {
-        Objects.requireNonNull(token, "token mag niet null zijn");
+        Objects.requireNonNull(token, "token must not be null");
         if (token.length == 0) {
-            throw new IllegalArgumentException("token mag niet leeg zijn");
+            throw new IllegalArgumentException("The token must not be empty");
         }
         try {
             // Een nieuw digest per oproep: geen gedeeld, muteerbaar hashobject.
@@ -18,7 +18,7 @@ public final class Tags {
             byte[] tag = md.digest(token);
             return tag;
         } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 ontbreekt in deze Java-runtime", exception);
+            throw new IllegalStateException("SHA-256 is unavailable in this Java runtime", exception);
         }
     }
 }

@@ -44,12 +44,12 @@ public class BBClient {
         ServerHandle(String hostPort) {
             String[] parts = hostPort.trim().split(":",-1);
             if (parts.length != 2 || parts[0].isBlank()) {
-                throw new IllegalArgumentException("Gebruik host:poort in SERVERS: " + hostPort);
+                throw new IllegalArgumentException("Expected host:port in SERVERS: " + hostPort);
             }
             this.host = parts[0];
             this.port = Integer.parseInt(parts[1]);
             if (port < 1 || port > 65535) {
-                throw new IllegalArgumentException("Ongeldige poort in SERVERS: " + hostPort);
+                throw new IllegalArgumentException("Invalid port in SERVERS: " + hostPort);
             }
         }
 
@@ -102,7 +102,7 @@ public class BBClient {
         int cellsPerPartition = Config.envInt("CELLCOUNT", Config.CELLS_PER_PARTITION);
         totalCells = Config.envInt("TOTAL_CELLS", Math.multiplyExact(servers.size(), cellsPerPartition));
         if (totalCells <= 0) {
-            throw new IllegalArgumentException("TOTAL_CELLS moet positief zijn.");
+            throw new IllegalArgumentException("TOTAL_CELLS must be positive");
         }
     }
 
@@ -110,13 +110,13 @@ public class BBClient {
     public static synchronized void addContact(String username, ClientChannels initial) {
         ChannelFiles.validateName(username);
         if (username.isBlank() || username.chars().anyMatch(Character::isWhitespace) || username.contains("=")) {
-            throw new IllegalArgumentException("Gebruik een contactnaam zonder spaties of gelijkteken.");
+            throw new IllegalArgumentException("Contact names must contain neither whitespace nor equals signs");
         }
         Objects.checkIndex(initial.send().index(), Config.TOTAL_CELLS);
         Objects.checkIndex(initial.receive().index(), Config.TOTAL_CELLS);
 
         if (contacts.putIfAbsent(username, initial) != null) {
-            throw new IllegalArgumentException("Contact bestaat al: " + username);
+            throw new IllegalArgumentException("Contact already exists: " + username);
         }
     }
 
@@ -128,7 +128,7 @@ public class BBClient {
         Objects.checkIndex(state.receive().index(), totalCells);
 
         if (contacts.putIfAbsent(user, state) != null) {
-            throw new IllegalArgumentException("Contact bestaat al: " + user);
+            throw new IllegalArgumentException("Contact already exists: " + user);
         }
     }
     private Path stateFile(String user) {
@@ -157,7 +157,7 @@ public class BBClient {
     private ClientChannels getClientChannelsUser(String user) {
         ClientChannels contact = contacts.get(user);
         if (contact == null) {
-            throw new IllegalArgumentException("Onbekend lokaal contact: " + user);
+            throw new IllegalArgumentException("Unknown local contact: " + user);
         }
         return contact;
     }
@@ -170,7 +170,7 @@ public class BBClient {
 
     public synchronized void send(String message, String sendToUser) throws Exception {
         if (!retrySend(sendToUser)) {
-            System.out.printf("[%s] Vorige verzending naar %s is nog in afwachting. Nieuw bericht niet aangenomen.%n", name, sendToUser);
+            System.out.printf("[%s] The previous send to %s is still pending. The new message was rejected.%n", name, sendToUser);
             return;
         }
         ClientChannels contact = getClientChannelsUser(sendToUser);
@@ -319,7 +319,7 @@ public class BBClient {
             }
 
             if(!board.ack(indexReceive,messageId, messagePacket.ackSecret())){
-                throw new IllegalStateException("Het bord heeft het opgehaalde bericht niet bevestigd.");
+                throw new IllegalStateException("The bulletin board did not acknowledge the retrieved message");
             }
 
             System.out.printf(
@@ -342,7 +342,7 @@ public class BBClient {
 
     static void installConnectTimeout(int timeoutMs) throws IOException {
         if (timeoutMs <= 0) {
-            throw new IllegalArgumentException("CONNECT_TIMEOUT_MS moet positief zijn.");
+            throw new IllegalArgumentException("CONNECT_TIMEOUT_MS must be positive");
         }
         RMISocketFactory.setSocketFactory(new RMISocketFactory() {
             @Override
@@ -403,7 +403,7 @@ public class BBClient {
             case "auto" -> client.automatic(Config.envInt("INTERVAL_MS",500));
             case "send" -> client.autoSend(Config.envInt("INTERVAL_MS",1_000));
             case "read" -> client.autoRead(Config.envInt("INTERVAL_MS",1_000));
-            default -> throw new IllegalStateException("Ongekende mode: " + mode);
+            default -> throw new IllegalStateException("Unknown client mode: " + mode);
         }
 
     }
@@ -414,8 +414,8 @@ public class BBClient {
                 readAndPrint(fromUser);
             }
         }catch(GeneralSecurityException | RemoteException | RuntimeException | NotBoundException failure){
-            System.err.printf("[%s] Automatische ontvangst gestopt: %s%n", name, failure);
-            Log.info("[%s] Automatische ontvangst gestopt: %s%n", name, failure);
+            System.err.printf("[%s] Automatic receive stopped: %s%n", name, failure);
+            Log.info("[%s] Automatic receive stopped: %s%n", name, failure);
             throw new IllegalStateException(failure);
         }
     }
@@ -461,7 +461,7 @@ public class BBClient {
 
     private void automatic(int intervalMs) throws Exception {
         if (intervalMs <= 0) {
-            throw new IllegalArgumentException("INTERVAL_MS moet positief zijn.");
+            throw new IllegalArgumentException("INTERVAL_MS must be positive");
         }
         int idxReceiver= 0;
         long number=1;
@@ -483,7 +483,7 @@ public class BBClient {
 
     private void autoRead(int intervalsMs) throws Exception {
         if (intervalsMs <= 0) {
-            throw new IllegalArgumentException("INTERVALS_MS moet positief zijn.");
+            throw new IllegalArgumentException("INTERVAL_MS must be positive");
         }
         int idxReceiver= 0;
         long number=1;
@@ -500,7 +500,7 @@ public class BBClient {
 
     private void autoSend(int intervalsMs) throws Exception {
         if (intervalsMs <= 0) {
-            throw new IllegalArgumentException("INTERVALS_MS moet positief zijn.");
+            throw new IllegalArgumentException("INTERVAL_MS must be positive");
         }
         int idxReceiver= 0;
         long number=1;

@@ -42,7 +42,7 @@ public class BBServer implements BulletinBoard {
         this.partition = partition;
         this.partitions = partitions;
         if (cellCount <= 0) {
-            throw new IllegalArgumentException("Het aantal cellen moet positief zijn");
+            throw new IllegalArgumentException("The number of cells must be positive");
         }
         List<BBServer.Cell> allocated = new ArrayList<>(cellCount);
         for (int i = 0; i < cellCount; i++) {
@@ -80,15 +80,15 @@ public class BBServer implements BulletinBoard {
             digest.update(tag);
             return digest.digest(value);
         } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 ontbreekt", e);
+            throw new IllegalStateException("SHA-256 is unavailable in this Java runtime", e);
         }
     }
 
     @Override
     public  void add(int index, byte[] value, byte[] tag, byte[] ackHash) throws WrongPartitionException {
-        Objects.requireNonNull(value, "value mag niet null zijn");
-        Objects.requireNonNull(tag, "tag mag niet null zijn");
-        Objects.requireNonNull(ackHash, "ackHash mag niet null zijn");
+        Objects.requireNonNull(value, "value must not be null");
+        Objects.requireNonNull(tag, "tag must not be null");
+        Objects.requireNonNull(ackHash, "ackHash must not be null");
 
         synchronized (lock) {
             Cell cell = cellAt(index);
@@ -101,7 +101,7 @@ public class BBServer implements BulletinBoard {
                 if (existing.index() != index
                         || !MessageDigest.isEqual(existing.fingerprint(), fingerprint)) {
                     throw new IllegalArgumentException(
-                            "Bevestigingshash is al gebruikt voor een ander bericht.");
+                            "The acknowledgment hash is already associated with another message");
                 }
                 return;
             }
@@ -112,7 +112,7 @@ public class BBServer implements BulletinBoard {
             );
 
             if (tag.length != Tags.LENGTH_BYTES || ackHash.length != Tags.LENGTH_BYTES) {
-                throw new IllegalArgumentException("Een SHA-256-tag/bevestiging moet 32 bytes bevatten");
+                throw new IllegalArgumentException("The tag and acknowledgment hash must each be 32 bytes");
             }
 
             try {
@@ -146,10 +146,10 @@ public class BBServer implements BulletinBoard {
 
     @Override
     public boolean ack(int index, UUID messageId, byte[] ackSecret) throws WrongPartitionException {
-        Objects.requireNonNull(messageId, "messageId mag niet null zijn");
-        Objects.requireNonNull(ackSecret, "ackSecret mag niet null zijn");
+        Objects.requireNonNull(messageId, "messageId must not be null");
+        Objects.requireNonNull(ackSecret, "ackSecret must not be null");
         if (ackSecret.length != ackSecretLength) {
-            throw new IllegalArgumentException("Een bevestigingsgeheim moet 32 bytes bevatten");
+            throw new IllegalArgumentException("The acknowledgment secret must be 32 bytes");
         }
 
         synchronized (lock) {

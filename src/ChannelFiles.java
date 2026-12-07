@@ -21,7 +21,7 @@ final class ChannelFiles {
         validateName(first);
         validateName(second);
         if (first.equalsIgnoreCase(second)) {
-            throw new IllegalArgumentException("Gebruik twee verschillende namen.");
+            throw new IllegalArgumentException("Use two different names");
         }
         ChannelState forward = new ChannelState(totalCells);
         ChannelState reverse = new ChannelState(totalCells);
@@ -42,7 +42,7 @@ final class ChannelFiles {
         Path secondFile = secondDir.resolve(first + ".properties");
 
         if (Files.exists(firstFile) || Files.exists(secondFile)) {
-            throw new IllegalStateException("Kanaal bestaat al tssen " + first + " en " + second);
+            throw new IllegalStateException("A channel already exists between " + first + " and " + second);
         }
 
         boolean firstCreated = false;
@@ -85,7 +85,7 @@ final class ChannelFiles {
 
     static void validateName(String name) {
         if (!name.matches("[A-Za-z0-9][A-Za-z0-9_-]*")) {
-            throw new IllegalArgumentException("Gebruik letters, cijfers, - of _ voor een contactnaam.");
+            throw new IllegalArgumentException("Contact names must start with an ASCII letter or digit and may also contain hyphens and underscores");
         }
     }
 
@@ -148,19 +148,19 @@ final class ChannelFiles {
         try {
             byte[] keyBytes = Base64.getDecoder().decode(key);
             if (keyBytes.length != 32) {
-                throw new IllegalArgumentException("Verwacht een AES-256-sleutel.");
+                throw new IllegalArgumentException("Expected an AES-256 key");
             }
             return new ChannelState(new SecretKeySpec(keyBytes, "AES"), Integer.parseInt(index),
                     Base64.getDecoder().decode(token));
         } catch (IllegalArgumentException failure) {
-            throw new IllegalArgumentException("Ongeldige kanaalgegevens voor " + direction);
+            throw new IllegalArgumentException("Invalid channel data for " + direction);
         }
     }
 
     private static String required(Properties properties, String key) {
         String value = properties.getProperty(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Ontbrekend veld " + key);
+            throw new IllegalArgumentException("Missing field: " + key);
         }
         return value.strip();
     }

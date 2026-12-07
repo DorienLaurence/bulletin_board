@@ -24,7 +24,7 @@ record MessagePacket(String message, int nextIndex, byte[] nextToken, byte[] ack
     static MessagePacket decode(byte[] plaintext) {
         int messageLength = plaintext.length - METADATA_BYTES;
         if (messageLength < 0) {
-            throw new IllegalStateException("Decrypted data is te kort");
+            throw new IllegalStateException("Decrypted data is too short");
         }
 
         ByteBuffer buffer = ByteBuffer.wrap(plaintext);
